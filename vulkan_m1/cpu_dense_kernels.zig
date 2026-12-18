@@ -457,7 +457,6 @@ test "Q4 and Q8 kernels reject malformed dimensions and buffers" {
     );
 }
 
-
 /// Add a BF16 operator result into the f32 residual stream, matching dn_resid.comp mode 0.
 pub fn residualAdd(residual_f32: []f32, update_bf16: []const u16) !void {
     if (residual_f32.len != update_bf16.len) {
