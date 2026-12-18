@@ -23,6 +23,19 @@ The remaining blocker is not backend absence. It is the unverified Adreno 640 dr
 - [Engine PR #3](https://github.com/ThinkOffApp/TensorFold/pull/3) changes Qwen4 cache budgeting for 8 GB phones. It does not supply LFM3 execution support or prove a 6 GB fit.
 - [App PR #8](https://github.com/ThinkOffApp/tensorfold-android/pull/8) covers Connect tool-call round trips; avoid duplicating that work while it remains open.
 
+## LFM3 dense-memory estimate (static, not measured)
+
+The published LFM3-1.7B config reports hidden size 2048, intermediate size 7680, 24 layers (13 convolution, 11 attention), 16 attention heads, 4 KV heads, head dimension 128 and vocabulary 128,000. Applying the pinned dense engine's `checkMemory` formula to those dimensions gives an approximate Vulkan-buffer requirement of:
+
+- 8-bit default: **1.82 GiB at 2K context**, **1.86 GiB at 4K context**.
+- 4-bit experimental mode: **1.01 GiB at 2K**, **1.05 GiB at 4K**.
+
+This estimate includes quantized weights, scale/bias arrays, attention state and the engine's 64 MiB allowance. It excludes Android process/PSS, tokenizer, allocator overhead, temporary CPU quantization scratch, mapped-file residency, driver/pipeline allocations and other apps. It is not a phone RAM-fit claim. Confirm the exact pinned config hash before treating these numbers as reproducible for a model revision.
+
+The engine's current admission test accepts `need <= MemAvailable + 1 GiB`; it assumes Android can reclaim up to 1 GiB of cached apps. That is a heuristic, not a protected 1 GiB system reserve. Record real `MemAvailable`, PSS and Vulkan heap peaks before choosing a cache/context default.
+
+Do not switch LFM3 to 4-bit just to force a fit: the engine source documents substantial 4-bit output divergence for MiniCPM5-2B, but no equivalent LFM3-specific quality result is present. LFM3 4-bit requires its own parity and quality validation.
+
 ## Validation sequence on the existing dense backend
 
 1. Pin exact model revision and validate manifest/tensor names, shapes, dtypes, and hashes.
