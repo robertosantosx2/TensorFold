@@ -514,9 +514,9 @@ test "sandwich residual add matches the two BF16 rounding boundaries" {
     }
     const inv = 1.0 / @sqrt(sum_sq / 4.0 + 1e-5);
     var expected = [_]f32{ 1.0, -2.0, 0.25, 3.0 };
-    for (expected, update, weights) |*value, bits, weight| {
+    for (update, weights, 0..) |bits, weight, i| {
         const normalized = bf16ToF32(f32ToBf16(bf16ToF32(bits) * inv));
-        value.* += bf16ToF32(f32ToBf16(weight * normalized));
+        expected[i] += bf16ToF32(f32ToBf16(weight * normalized));
     }
     try std.testing.expectEqualSlices(f32, &expected, &residual);
 }
