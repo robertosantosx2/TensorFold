@@ -23,6 +23,27 @@ pub const Matrix = struct {
     }
 };
 
+pub const Projection = struct {
+    parts: [4]Matrix = undefined,
+    part_count: u8,
+    rows: usize,
+    cols: usize,
+
+    pub fn single(matrix: Matrix) Projection {
+        return .{ .parts = .{ matrix, undefined, undefined, undefined }, .part_count = 1, .rows = matrix.rows, .cols = matrix.cols };
+    }
+
+    fn valid(p: Projection) bool {
+        if (p.part_count == 0 or p.part_count > p.parts.len or p.rows == 0 or p.cols == 0) return false;
+        var rows: usize = 0;
+        for (p.parts[0..p.part_count]) |part| {
+            if (!part.valid() or part.cols != p.cols) return false;
+            rows = std.math.add(usize, rows, part.rows) catch return false;
+        }
+        return rows == p.rows;
+    }
+};
+
 pub const LayerKind = enum {
     convolution,
     full_attention,
@@ -35,10 +56,10 @@ pub const Layer = struct {
     ffn_norm: []const f32,
     post_operator_norm: ?[]const f32 = null,
     post_ffn_norm: ?[]const f32 = null,
-    mix_in: Matrix,
-    mix_out: Matrix,
-    gate_up: Matrix,
-    down: Matrix,
+    mix_in: Projection,
+    mix_out: Projection,
+    gate_up: Projection,
+    down: Projection,
     conv_kernel: ?[]const f32 = null,
     conv_state: ?[]f32 = null,
     qk_norm: ?[]const f32 = null,
@@ -185,17 +206,17 @@ pub const Scratch = struct {
     }
 };
 
-fn project(matrix: Matrix, input: []const u16, output: []u16) !void {
-    try k.qmatvec(
-        matrix.bits,
-        matrix.weights,
-        matrix.scales,
-        matrix.biases,
-        input,
-        output,
-        matrix.rows,
-        matrix.cols,
-    );
+fn projectMatrix(matrix: Matrix, input: []const u16, output: []u16) !void {
+    try k.qmatvec(matrix.bits, matrix.weights, matrix.scales, matrix.biases, input, output, matrix.rows, matrix.cols);
+}
+
+fn project(projection: Projection, input: []const u16, output: []u16) !void {
+    if (!projection.valid() or output.len != projection.rows or input.len != projection.cols) return error.InvalidProjection;
+    var at: usize = 0;
+    for (projection.parts[0..projection.part_count]) |part| {
+        try projectMatrix(part, input, output[at .. at + part.rows]);
+        at += part.rows;
+    }
 }
 
 fn addResidual(residual: []f32, update: []const u16, norm: ?[]const f32, epsilon: f32) !void {
@@ -295,7 +316,7 @@ pub fn forwardToken(m: *Model, s: *Scratch, embedding_bf16: []const u16) !u32 {
     }
 
     try k.rmsNorm(s.residual, m.final_norm, s.norm, 1, m.hidden, m.epsilon);
-    try project(m.lm_head, s.norm, s.logits);
+    try projectMatrix(m.lm_head, s.norm, s.logits);
     m.position += 1;
     return pick(s.logits);
 }
@@ -389,10 +410,10 @@ test "synthetic LFM3 forward covers conv, full/sliding attention, sandwich norm 
             .ffn_norm = ffn_norm,
             .post_operator_norm = post_operator_norm,
             .post_ffn_norm = post_ffn_norm,
-            .mix_in = try makeMatrix(a, input_rows, hidden, i + 1),
-            .mix_out = try makeMatrix(a, hidden, hidden, i + 2),
-            .gate_up = try makeMatrix(a, 2 * intermediate, hidden, i + 3),
-            .down = try makeMatrix(a, hidden, intermediate, i + 4),
+            .mix_in = Projection.single(try makeMatrix(a, input_rows, hidden, i + 1)),
+            .mix_out = Projection.single(try makeMatrix(a, hidden, hidden, i + 2)),
+            .gate_up = Projection.single(try makeMatrix(a, 2 * intermediate, hidden, i + 3)),
+            .down = Projection.single(try makeMatrix(a, hidden, intermediate, i + 4)),
             .conv_kernel = conv_kernel,
             .conv_state = conv_state,
             .qk_norm = qk_norm,
