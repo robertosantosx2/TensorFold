@@ -104,6 +104,14 @@ pub fn build(b: *std.Build) void {
     _ = ids_files.addCopyFile(b.path("zig/src/families/nemotron/draft_ids.txt"), "draft_ids.txt");
     const draft_ids = b.createModule(.{ .root_source_file = ids_files.add("draft_ids.zig", "pub const text = @embedFile(\"draft_ids.txt\");\n") });
     const test_step = b.step("test", "Unit tests (macOS includes available Metal device checks)");
+    const raphael_cpu_kernels = b.createModule(.{
+        .root_source_file = b.path("vulkan_m1/cpu_dense_kernels.zig"),
+        .target = b.graph.host,
+        .optimize = .Debug,
+    });
+    const raphael_cpu_kernel_tests = b.step("test-raphael-cpu-dense-kernels", "Raphael portable Q4/Q8 dense CPU kernel parity");
+    raphael_cpu_kernel_tests.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = raphael_cpu_kernels })).step);
+    test_step.dependOn(raphael_cpu_kernel_tests);
     const uocr_prompt = b.createModule(.{
         .root_source_file = b.path("zig/src/families/uocr/prompt_plan.zig"),
         .target = target,
