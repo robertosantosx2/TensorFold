@@ -430,3 +430,21 @@ test "SwiGLU matches scalar reference and handles negative gates" {
         try expectBf16Close(actual, expected, 0.01);
     }
 }
+
+
+test "LFM3 attention is causal across a two-token batch" {
+    const d: usize = 128;
+    var q: [2 * d]f32 = @splat(0.0);
+    var k: [2 * d]u16 = @splat(f32ToBf16(0.0));
+    var v: [2 * d]u16 = undefined;
+    var out: [2 * d]u16 = undefined;
+    for (0..d) |i| {
+        v[i] = f32ToBf16(1.0);
+        v[d + i] = f32ToBf16(3.0);
+    }
+    try lfm3Attention(&q, &k, &v, &.{}, &out, 1, 1, 2, 0, 0);
+    for (0..d) |i| {
+        try std.testing.expectEqual(f32ToBf16(1.0), out[i]);
+        try std.testing.expectEqual(f32ToBf16(2.0), out[d + i]);
+    }
+}
