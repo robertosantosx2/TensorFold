@@ -34,9 +34,10 @@ pub const Projection = struct {
     }
 
     fn valid(p: Projection) bool {
-        if (p.part_count == 0 or p.part_count > p.parts.len or p.rows == 0 or p.cols == 0) return false;
+        const count: usize = p.part_count;
+        if (count == 0 or count > p.parts.len or p.rows == 0 or p.cols == 0) return false;
         var rows: usize = 0;
-        for (p.parts[0..p.part_count]) |part| {
+        for (p.parts[0..count]) |part| {
             if (!part.valid() or part.cols != p.cols) return false;
             rows = std.math.add(usize, rows, part.rows) catch return false;
         }
