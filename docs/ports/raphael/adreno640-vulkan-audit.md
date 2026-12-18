@@ -12,25 +12,29 @@ Pinned Android 0.6 engine base: `a9e3f7a7b8357f000118165fce48bf8b7e7d6bed`.
 
 ## Confirmed static finding
 
-At the pinned engine commit, LFM3 has configuration and host-side tensor admission code (`zig/src/families/lfm3/config.zig`, `weights.zig`), but the expected family Vulkan backend/model/forward modules are absent. Repository code search also found no LFM3 Vulkan backend in this pinned snapshot.
+Correction from the follow-up source audit: the pinned engine **does include an LFM3 Vulkan execution path**, but it is shared with the small dense model engine rather than implemented under `zig/src/families/lfm3/*`:
 
-Therefore LFM3 must not yet be treated as the first runnable Android/Vulkan model. Its parameter count and checkpoint size do not establish backend availability. First identify a model family with an implemented Vulkan path in the pinned engine, or scope a real LFM3 Vulkan backend port with its own correctness and resource work.
+- `vulkan_m1/vk_dense.zig` identifies both `LlamaForCausalLM` and `Lfm3ForCausalLM`, parses LFM3's conv/full-attention/sliding-attention layer types, and implements the dense forward path.
+- `vulkan_m1/vk_dense_chat.zig` exposes that engine to the Android chat layer.
+- `vulkan_m1/vk_android_chat.zig` dispatches dense checkpoints to `dense_chat.run` before the Qwen4/other model paths.
+- `vulkan_m1/build_android_lib.sh` compiles the Android library entrypoint, which imports this dispatch.
 
-This is a static repository finding, not a device measurement.
+The correct status is therefore **backend present; Adreno 640 compatibility and real-device correctness unverified**. This is a static repository finding, not a device measurement. Do not start a new LFM3 backend port unless the Android pin is changed and the path is re-audited.
 
 ## Questions to resolve
 
-1. Does the installed Android Vulkan driver expose Vulkan 1.2?
-2. Which required features and limits are exposed?
+1. Does the installed Android Vulkan driver expose Vulkan 1.2? The pinned loader sets `VkApplicationInfo.apiVersion = VK_API_VERSION_1_2`, and Android shaders are compiled with `glslc --target-env=vulkan1.2`. The app's earlier Vulkan 1.1 admission check was too weak; the Android workstream now checks 1.2.
+2. Does the driver expose the required feature bits? `vk_layer0.c` queries Vulkan 1.1/1.2 features and reports them, but currently passes supported values into device creation rather than explicitly rejecting every missing feature. Dense shader requirements need an explicit feature audit, especially 16-bit storage.
+3. Which required features and limits are exposed?
    - maxStorageBufferRange
    - maxPerStageDescriptorStorageBuffers
    - shaderStorageBufferArrayDynamicIndexing
    - maxMemoryAllocationCount
    - device-local heap sizes and budgets, where exposed
-3. Which model families actually have a complete Vulkan execution path at the Android 0.6 pin?
-4. Do Android Vulkan shaders compile for the required target environment?
-5. Do supported model kernels produce correct outputs against CPU references?
-6. Are storage-buffer, subgroup, format, or synchronization assumptions incompatible with Adreno 640?
+4. Which model families actually have a complete Vulkan execution path at the Android 0.6 pin?
+5. Do Android Vulkan shaders compile for the required target environment?
+6. Do supported model kernels produce correct outputs against CPU references?
+7. Are storage-buffer, subgroup, format, or synchronization assumptions incompatible with Adreno 640?
 
 ## Work sequence
 
