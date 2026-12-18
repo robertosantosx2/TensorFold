@@ -108,7 +108,10 @@ pub fn rmsNorm(input_f32: []const f32, weight_f32: []const f32, output_bf16: []u
         var sum_sq: f32 = 0.0;
         for (0..width) |i| sum_sq = @mulAdd(f32, input_f32[base + i], input_f32[base + i], sum_sq);
         const inv = 1.0 / @sqrt(sum_sq / @as(f32, @floatFromInt(width)) + epsilon);
-        for (0..width) |i| output_bf16[base + i] = f32ToBf16(weight_f32[i] * (input_f32[base + i] * inv));
+        for (0..width) |i| {
+            const normalized_bf16 = f32ToBf16(input_f32[base + i] * inv);
+            output_bf16[base + i] = f32ToBf16(weight_f32[i] * bf16ToF32(normalized_bf16));
+        }
     }
 }
 
@@ -118,9 +121,67 @@ pub fn swiglu(gate_bf16: []const u16, up_bf16: []const u16, output_bf16: []u16) 
     for (gate_bf16, up_bf16, output_bf16) |g_bits, u_bits, *out| {
         const g = bf16ToF32(g_bits);
         const u = bf16ToF32(u_bits);
-        const silu = g / (1.0 + @exp(-g));
-        out.* = f32ToBf16(silu * u);
+        const e = @exp(-@abs(g));
+        const silu = if (g < 0) (g * e) / (1.0 + e) else g / (1.0 + e);
+        const silu_bf16 = bf16ToF32(f32ToBf16(silu));
+        out.* = f32ToBf16(silu_bf16 * u);
     }
+}
+
+
+/// LFM3 gated short convolution. State stores the last L-1 BF16-rounded B*x values per channel.
+pub fn lfm3Conv(bcx_bf16: []const u16, weights_f32: []const f32, state_f32: []f32,
+    output_bf16: []u16, hidden: usize, tokens: usize, taps: usize) !void
+{
+    if (hidden == 0 or taps == 0 or taps > 8) return error.InvalidConv;
+    const input_stride = std.math.mul(usize, hidden, 3) catch return error.InvalidConv;
+    const input_count = std.math.mul(usize, input_stride, tokens) catch return error.InvalidConv;
+    const weight_count = std.math.mul(usize, hidden, taps) catch return error.InvalidConv;
+    const state_count = std.math.mul(usize, hidden, taps - 1) catch return error.InvalidConv;
+    const output_count = std.math.mul(usize, hidden, tokens) catch return error.InvalidConv;
+    if (bcx_bf16.len != input_count or weights_f32.len != weight_count or
+        state_f32.len != state_count or output_bf16.len != output_count) return error.InvalidConv;
+
+    for (0..tokens) |t| {
+        const input_base = t * input_stride;
+        for (0..hidden) |ch| {
+            const state_base = ch * (taps - 1);
+            const bx = bf16ToF32(f32ToBf16(
+                bf16ToF32(bcx_bf16[input_base + ch]) *
+                bf16ToF32(bcx_bf16[input_base + 2 * hidden + ch]),
+            ));
+            var acc: f32 = 0.0;
+            for (0..taps - 1) |tap| {
+                acc = @mulAdd(f32, weights_f32[ch * taps + tap], state_f32[state_base + tap], acc);
+            }
+            acc = @mulAdd(f32, weights_f32[ch * taps + taps - 1], bx, acc);
+            const rounded_acc = bf16ToF32(f32ToBf16(acc));
+            output_bf16[t * hidden + ch] = f32ToBf16(
+                bf16ToF32(bcx_bf16[input_base + hidden + ch]) * rounded_acc,
+            );
+            if (taps > 1) {
+                for (0..taps - 2) |tap| state_f32[state_base + tap] = state_f32[state_base + tap + 1];
+                state_f32[state_base + taps - 2] = bx;
+            }
+        }
+    }
+}
+
+test "LFM3 convolution preserves streaming state across token batches" {
+    const bcx = [_]u16{
+        f32ToBf16(0.5), f32ToBf16(-1), f32ToBf16(1), f32ToBf16(2), f32ToBf16(0.25), f32ToBf16(-0.5),
+        f32ToBf16(1.5), f32ToBf16(0.75), f32ToBf16(-2), f32ToBf16(0.5), f32ToBf16(1), f32ToBf16(2),
+    };
+    const weights = [_]f32{ 0.25, -0.5, 0.75, 0.1, 0.2, 0.3 };
+    var whole_state = [_]f32{ 0, 0, 0, 0 };
+    var split_state = [_]f32{ 0, 0, 0, 0 };
+    var whole_out: [4]u16 = undefined;
+    var split_out: [4]u16 = undefined;
+    try lfm3Conv(&bcx, &weights, &whole_state, &whole_out, 2, 2, 3);
+    try lfm3Conv(bcx[0..6], &weights, &split_state, split_out[0..2], 2, 1, 3);
+    try lfm3Conv(bcx[6..12], &weights, &split_state, split_out[2..4], 2, 1, 3);
+    try std.testing.expectEqualSlices(u16, &whole_out, &split_out);
+    try std.testing.expectEqualSlices(f32, &whole_state, &split_state);
 }
 
 fn expectBf16Close(actual: u16, expected: f32, tolerance: f32) !void {
@@ -186,7 +247,9 @@ test "SwiGLU matches scalar reference and handles negative gates" {
     try swiglu(&gate, &up, &out);
     for (gate, up, out) |g_bits, u_bits, actual| {
         const g = bf16ToF32(g_bits);
-        const expected = (g / (1.0 + @exp(-g))) * bf16ToF32(u_bits);
+        const e = @exp(-@abs(g));
+        const silu = if (g < 0) (g * e) / (1.0 + e) else g / (1.0 + e);
+        const expected = bf16ToF32(f32ToBf16(silu)) * bf16ToF32(u_bits);
         try expectBf16Close(actual, expected, 0.01);
     }
 }
