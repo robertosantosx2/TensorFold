@@ -32,6 +32,12 @@ Measure cold start and steady state separately. Include concurrent app/UI/servic
 - Avoid 15B/35B classes as initial 6 GB targets absent a demonstrated architecture-specific sparse/offload path and measured budget.
 - Compare exact and fast/cache modes only after verifying their correctness and documenting quality trade-offs.
 
+## Related work and limits
+
+- [Engine PR #3](https://github.com/ThinkOffApp/TensorFold/pull/3) caps automatic expert cache on 8 GB phones (and changes live cache reload). Its tested reserve/cache values are not a validated 6 GB configuration.
+- [App PR #1](https://github.com/ThinkOffApp/tensorfold-android/pull/1) adds an 8 GB Fast Mode default and a cache setting; it is closed. Reconcile its final state with current app source before reusing the design.
+- [Engine PR #4](https://github.com/ThinkOffApp/TensorFold/pull/4) addresses Vulkan storage-buffer binding limits, not total system RAM. Its base is Android 0.4.2 and its Adreno 750 results cannot be transferred to Adreno 640.
+
 ## Required measurements
 
 1. Device RAM and Android version from a user-authorized read-only diagnostic session.
