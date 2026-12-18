@@ -1,0 +1,32 @@
+name: Raphael CPU kernel tests
+
+on:
+  pull_request:
+    branches: [android-0.6]
+    paths:
+      - "vulkan_m1/cpu_dense_kernels.zig"
+      - "build.zig"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: raphael-cpu-kernels-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  cpu-dense-kernels:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
+        with:
+          version: 0.17.0
+      - name: Check formatting
+        run: zig fmt --check vulkan_m1/cpu_dense_kernels.zig build.zig
+      - name: Run Raphael CPU dense reference tests
+        run: zig test vulkan_m1/cpu_dense_kernels.zig -O ReleaseFast
