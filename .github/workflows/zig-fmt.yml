@@ -32,4 +32,4 @@ jobs:
           version: 0.17.0
       # zig fmt --check fails the pull request when Zig formatting drifts.
       - name: zig fmt
-        run: zig fmt --check build.zig zig vulkan_m1/cpu_dense_kernels.zig
+        run: zig fmt --check build.zig zig vulkan_m1/cpu_dense_kernels.zig vulkan_m1/cpu_memory_budget.zig
