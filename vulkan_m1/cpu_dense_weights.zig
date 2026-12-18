@@ -78,6 +78,7 @@ pub fn matrix(weights: TensorView, scales: TensorView, biases: TensorView, rows:
 
 /// Convert small BF16 norm/conv tensors to f32; large packed_weights projections stay mapped and zero-copy.
 pub fn bf16Weights(a: std.mem.Allocator, tensor: TensorView, elements: usize) ![]f32 {
+    if (tensor.rank == 0 or tensor.rank > tensor.shape.len) return error.BadWeightShape;
     const bytes = std.math.mul(usize, elements, 2) catch return error.BadWeightShape;
     if (tensor.dtype != .bf16 or tensor.bytes.len != bytes) return error.BadWeightTensor;
     var shape_count: usize = 1;
