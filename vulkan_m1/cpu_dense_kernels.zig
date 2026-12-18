@@ -61,7 +61,7 @@ pub fn quantizeRows(bits: u8, raw_bf16: []const u16, weights: []u8, scales: []u1
 
 /// One output row of the dense engine's packed_weights Q4/Q8 projection.
 /// Inputs and outputs are BF16, matching the current Vulkan projection boundary.
-pub fn qmatvec(bits: u8, weights: []const u8, scales: []const u16, biases: []const u16, input_bf16: []const u16, output_bf16: []u16, n: usize, k: usize) !void {
+pub fn qmatvec(bits: u8, weights: []const u8, scales: []align(1) const u16, biases: []align(1) const u16, input_bf16: []const u16, output_bf16: []u16, n: usize, k: usize) !void {
     if ((bits != 4 and bits != 8) or k == 0 or k % group_size != 0) return error.InvalidMatrix;
     const elements = std.math.mul(usize, n, k) catch return error.InvalidMatrix;
     const weight_bytes = if (bits == 8) elements else elements / 2;
