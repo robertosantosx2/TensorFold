@@ -59,7 +59,7 @@ pub fn quantizeRows(bits: u8, raw_bf16: []const u16, weights: []u8, scales: []u1
     }
 }
 
-/// One output row of the dense engine's packed Q4/Q8 projection.
+/// One output row of the dense engine's packed_weights Q4/Q8 projection.
 /// Inputs and outputs are BF16, matching the current Vulkan projection boundary.
 pub fn qmatvec(bits: u8, weights: []const u8, scales: []const u16, biases: []const u16, input_bf16: []const u16, output_bf16: []u16, n: usize, k: usize) !void {
     if ((bits != 4 and bits != 8) or k == 0 or k % group_size != 0) return error.InvalidMatrix;
@@ -353,7 +353,7 @@ fn expectBf16Close(actual: u16, expected: f32, tolerance: f32) !void {
     try std.testing.expectApproxEqAbs(expected, bf16ToF32(actual), tolerance);
 }
 
-test "Q4 and Q8 packed row projections match dequantized CPU reference" {
+test "Q4 and Q8 packed_weights row projections match dequantized CPU reference" {
     const allocator = std.testing.allocator;
     const n: usize = 3;
     const k: usize = 128;
@@ -458,7 +458,7 @@ test "Q4 and Q8 kernels reject malformed dimensions and buffers" {
 }
 
 
-/// Dequantize one packed embedding row from the same group-64 Q4/Q8 layout as qmatvec.
+/// Dequantize one packed_weights embedding row from the same group-64 Q4/Q8 layout as qmatvec.
 /// The checkpoint reader supplies the row's token ID and validated tensor buffers.
 pub fn dequantRow(bits: u8, weights: []const u8, scales: []const u16, biases: []const u16, row: usize, output_bf16: []u16, rows: usize, k: usize) !void {
     if ((bits != 4 and bits != 8) or k == 0 or k % group_size != 0 or row >= rows)
@@ -484,7 +484,7 @@ pub fn dequantRow(bits: u8, weights: []const u8, scales: []const u16, biases: []
     }
 }
 
-test "Q4 and Q8 embedding row dequantization matches the selected packed matrix row" {
+test "Q4 and Q8 embedding row dequantization matches the selected packed_weights matrix row" {
     const allocator = std.testing.allocator;
     const rows: usize = 3;
     const k: usize = 128;
@@ -493,19 +493,19 @@ test "Q4 and Q8 embedding row dequantization matches the selected packed matrix 
     for (raw, 0..) |*v, i| v.* = f32ToBf16(@as(f32, @floatFromInt(@as(i32, @intCast(i % 43)) - 21)) * 0.0625);
 
     inline for (.{ @as(u8, 4), @as(u8, 8) }) |bits| {
-        const packed = try allocator.alloc(u8, rows * k * bits / 8);
-        defer allocator.free(packed);
+        const packed_weights = try allocator.alloc(u8, rows * k * bits / 8);
+        defer allocator.free(packed_weights);
         const groups = rows * (k / group_size);
         const scales = try allocator.alloc(u16, groups);
         defer allocator.free(scales);
         const biases = try allocator.alloc(u16, groups);
         defer allocator.free(biases);
-        try quantizeRows(bits, raw, packed, scales, biases, rows, k);
+        try quantizeRows(bits, raw, packed_weights, scales, biases, rows, k);
 
         var selected: [k]u16 = undefined;
         var matrix: [rows * k]u16 = undefined;
-        for (0..rows) |row| try dequantRow(bits, packed, scales, biases, row, matrix[row * k ..][0..k], rows, k);
-        try dequantRow(bits, packed, scales, biases, 1, &selected, rows, k);
+        for (0..rows) |row| try dequantRow(bits, packed_weights, scales, biases, row, matrix[row * k ..][0..k], rows, k);
+        try dequantRow(bits, packed_weights, scales, biases, 1, &selected, rows, k);
         try std.testing.expectEqualSlices(u16, matrix[k .. 2 * k], &selected);
     }
 }
