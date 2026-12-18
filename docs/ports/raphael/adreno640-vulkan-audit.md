@@ -8,6 +8,16 @@ Target:
 - Adreno 640
 - Android, ARM64
 
+Pinned Android 0.6 engine base: `a9e3f7a7b8357f000118165fce48bf8b7e7d6bed`.
+
+## Confirmed static finding
+
+At the pinned engine commit, LFM3 has configuration and host-side tensor admission code (`zig/src/families/lfm3/config.zig`, `weights.zig`), but the expected family Vulkan backend/model/forward modules are absent. Repository code search also found no LFM3 Vulkan backend in this pinned snapshot.
+
+Therefore LFM3 must not yet be treated as the first runnable Android/Vulkan model. Its parameter count and checkpoint size do not establish backend availability. First identify a model family with an implemented Vulkan path in the pinned engine, or scope a real LFM3 Vulkan backend port with its own correctness and resource work.
+
+This is a static repository finding, not a device measurement.
+
 ## Questions to resolve
 
 1. Does the installed Android Vulkan driver expose Vulkan 1.2?
@@ -17,29 +27,30 @@ Target:
    - shaderStorageBufferArrayDynamicIndexing
    - maxMemoryAllocationCount
    - device-local heap sizes and budgets, where exposed
-3. Do the Android Vulkan shaders compile for the required target environment?
-4. Do dense LFM3 kernels produce correct outputs against the CPU reference?
-5. Are any storage-buffer assumptions, subgroup assumptions, formats, or synchronization paths incompatible with Adreno 640?
+3. Which model families actually have a complete Vulkan execution path at the Android 0.6 pin?
+4. Do Android Vulkan shaders compile for the required target environment?
+5. Do supported model kernels produce correct outputs against CPU references?
+6. Are storage-buffer, subgroup, format, or synchronization assumptions incompatible with Adreno 640?
 
 ## Work sequence
 
-1. Static audit of the Android 0.6 engine pin and Vulkan code.
-2. Build a read-only diagnostic path that reports physical-device properties and feature bits.
-3. Add deterministic shader/reference tests before changing kernels.
-4. Reproduce each failure on a controlled Vulkan implementation where possible.
-5. Make the smallest compatibility fix and attach before/after evidence.
+1. Inventory complete Vulkan paths at the exact Android 0.6 engine pin, family by family.
+2. Select a model only after confirming its Vulkan loader, execution graph, kernels, and tests exist at that pin.
+3. Build a read-only diagnostic path that reports physical-device properties and feature bits.
+4. Add deterministic shader/reference tests before changing kernels.
+5. Reproduce failures on a controlled Vulkan implementation where possible.
+6. Make the smallest compatibility fix and attach before/after evidence.
 
 ## Acceptance criteria
 
 - No claim of Adreno 640 support without real-device evidence.
+- No model claimed runnable until its full Vulkan path is present at the pinned engine commit.
 - All required Vulkan feature bits and limits recorded.
-- Dense-model outputs compared with a CPU reference using stated tolerances.
-- GPU self-check fails closed: an invalid result must not be presented as a successful answer.
+- GPU outputs compared with a CPU reference using stated tolerances.
+- GPU self-check fails closed: invalid output is never presented as a successful answer.
 - No bootloader, firmware, kernel, partition, or phone-system changes.
 
-## Known upstream candidates
+## Scope boundary
 
-- TensorFold PR #4 (storage-buffer binding split): inspect and rebase selectively; its tested Adreno 750 result is not proof for Adreno 640.
-- TensorFold PR #3 (expert-cache budget): related to memory work, not a Vulkan feature-compatibility fix.
-
-Pinned engine base: a9e3f7a7b8357f000118165fce48bf8b7e7d6bed (Android 0.6).
+This is the Android port. Do not mix in the separate Raphael Linux kernel project.
+No ADB, installation, flashing, bootloader, firmware, or partition operations are authorized.
