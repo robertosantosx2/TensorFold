@@ -61,9 +61,7 @@ pub fn quantizeRows(bits: u8, raw_bf16: []const u16, weights: []u8, scales: []u1
 
 /// One output row of the dense engine's packed Q4/Q8 projection.
 /// Inputs and outputs are BF16, matching the current Vulkan projection boundary.
-pub fn qmatvec(bits: u8, weights: []const u8, scales: []const u16, biases: []const u16,
-    input_bf16: []const u16, output_bf16: []u16, n: usize, k: usize) !void
-{
+pub fn qmatvec(bits: u8, weights: []const u8, scales: []const u16, biases: []const u16, input_bf16: []const u16, output_bf16: []u16, n: usize, k: usize) !void {
     if ((bits != 4 and bits != 8) or k == 0 or k % group_size != 0) return error.InvalidMatrix;
     const elements = std.math.mul(usize, n, k) catch return error.InvalidMatrix;
     const weight_bytes = if (bits == 8) elements else elements / 2;
@@ -128,14 +126,9 @@ pub fn swiglu(gate_bf16: []const u16, up_bf16: []const u16, output_bf16: []u16) 
     }
 }
 
-
-
 /// LFM3 attention preparation: optional Q/K RMSNorm, rotate-half RoPE, and K/V cache writes.
 /// The QKV row is [Q(nh*128) | K(nkv*128) | V(nkv*128) | optional gate].
-pub fn lfm3Prep(qkv_bf16: []const u16, rope_cos_sin: []const f32, norm_weights: []const f32,
-    q_out_f32: []f32, k_cache_bf16: []u16, v_cache_bf16: []u16, gate_out_bf16: []u16,
-    nh: usize, nkv: usize, qkv_stride: usize, tokens: usize, pos0: usize, qk_norm: bool, epsilon: f32) !void
-{
+pub fn lfm3Prep(qkv_bf16: []const u16, rope_cos_sin: []const f32, norm_weights: []const f32, q_out_f32: []f32, k_cache_bf16: []u16, v_cache_bf16: []u16, gate_out_bf16: []u16, nh: usize, nkv: usize, qkv_stride: usize, tokens: usize, pos0: usize, qk_norm: bool, epsilon: f32) !void {
     const d: usize = 128;
     const half: usize = 64;
     if (nh == 0 or nkv == 0 or nh % nkv != 0) return error.InvalidPrep;
@@ -211,10 +204,7 @@ pub fn lfm3Prep(qkv_bf16: []const u16, rope_cos_sin: []const f32, norm_weights: 
 
 /// Causal grouped-query attention for the LFM3 dense path, including the optional per-head output gate.
 /// A zero-length gate slice disables gating; otherwise it must contain tokens*nh BF16 values.
-pub fn lfm3Attention(q_f32: []const f32, k_cache_bf16: []const u16, v_cache_bf16: []const u16,
-    gate_bf16: []const u16, output_bf16: []u16, nh: usize, nkv: usize,
-    tokens: usize, pos0: usize, window: usize) !void
-{
+pub fn lfm3Attention(q_f32: []const f32, k_cache_bf16: []const u16, v_cache_bf16: []const u16, gate_bf16: []const u16, output_bf16: []u16, nh: usize, nkv: usize, tokens: usize, pos0: usize, window: usize) !void {
     const d: usize = 128;
     if (nh == 0 or nkv == 0 or nh % nkv != 0) return error.InvalidAttention;
     const q_width = std.math.mul(usize, nh, d) catch return error.InvalidAttention;
@@ -307,9 +297,7 @@ test "LFM3 causal attention with one cached token returns its value" {
 }
 
 /// LFM3 gated short convolution. State stores the last L-1 BF16-rounded B*x values per channel.
-pub fn lfm3Conv(bcx_bf16: []const u16, weights_f32: []const f32, state_f32: []f32,
-    output_bf16: []u16, hidden: usize, tokens: usize, taps: usize) !void
-{
+pub fn lfm3Conv(bcx_bf16: []const u16, weights_f32: []const f32, state_f32: []f32, output_bf16: []u16, hidden: usize, tokens: usize, taps: usize) !void {
     if (hidden == 0 or taps == 0 or taps > 8) return error.InvalidConv;
     const input_stride = std.math.mul(usize, hidden, 3) catch return error.InvalidConv;
     const input_count = std.math.mul(usize, input_stride, tokens) catch return error.InvalidConv;
@@ -325,7 +313,7 @@ pub fn lfm3Conv(bcx_bf16: []const u16, weights_f32: []const f32, state_f32: []f3
             const state_base = ch * (taps - 1);
             const bx = bf16ToF32(f32ToBf16(
                 bf16ToF32(bcx_bf16[input_base + ch]) *
-                bf16ToF32(bcx_bf16[input_base + 2 * hidden + ch]),
+                    bf16ToF32(bcx_bf16[input_base + 2 * hidden + ch]),
             ));
             var acc: f32 = 0.0;
             for (0..taps - 1) |tap| {
@@ -346,8 +334,8 @@ pub fn lfm3Conv(bcx_bf16: []const u16, weights_f32: []const f32, state_f32: []f3
 
 test "LFM3 convolution preserves streaming state across token batches" {
     const bcx = [_]u16{
-        f32ToBf16(0.5), f32ToBf16(-1), f32ToBf16(1), f32ToBf16(2), f32ToBf16(0.25), f32ToBf16(-0.5),
-        f32ToBf16(1.5), f32ToBf16(0.75), f32ToBf16(-2), f32ToBf16(0.5), f32ToBf16(1), f32ToBf16(2),
+        f32ToBf16(0.5), f32ToBf16(-1),   f32ToBf16(1),  f32ToBf16(2),   f32ToBf16(0.25), f32ToBf16(-0.5),
+        f32ToBf16(1.5), f32ToBf16(0.75), f32ToBf16(-2), f32ToBf16(0.5), f32ToBf16(1),    f32ToBf16(2),
     };
     const weights = [_]f32{ 0.25, -0.5, 0.75, 0.1, 0.2, 0.3 };
     var whole_state = [_]f32{ 0, 0, 0, 0 };
@@ -431,7 +419,6 @@ test "SwiGLU matches scalar reference and handles negative gates" {
     }
 }
 
-
 test "LFM3 attention is causal across a two-token batch" {
     const d: usize = 128;
     var q: [2 * d]f32 = @splat(0.0);
@@ -448,7 +435,6 @@ test "LFM3 attention is causal across a two-token batch" {
         try std.testing.expectEqual(f32ToBf16(2.0), out[d + i]);
     }
 }
-
 
 test "Q4 and Q8 kernels reject malformed dimensions and buffers" {
     var raw: [64]u16 = @splat(f32ToBf16(0.5));
