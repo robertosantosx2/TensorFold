@@ -20,7 +20,7 @@ pub fn quantizeRows(bits: u8, raw_bf16: []const u16, weights: []u8, scales: []u1
     const elements = std.math.mul(usize, rows, k) catch return error.InvalidQuantization;
     const groups_per_row = k / group_size;
     const group_count = std.math.mul(usize, rows, groups_per_row) catch return error.InvalidQuantization;
-    const weight_bytes = elements * @as(usize, bits) / 8;
+    const weight_bytes = if (bits == 8) elements else elements / 2;
     if (raw_bf16.len != elements or weights.len != weight_bytes or scales.len != group_count or biases.len != group_count)
         return error.InvalidQuantization;
 
@@ -66,8 +66,8 @@ pub fn qmatvec(bits: u8, weights: []const u8, scales: []const u16, biases: []con
 {
     if ((bits != 4 and bits != 8) or k == 0 or k % group_size != 0) return error.InvalidMatrix;
     const elements = std.math.mul(usize, n, k) catch return error.InvalidMatrix;
-    const weight_bytes = elements * @as(usize, bits) / 8;
-    const groups = n * (k / group_size);
+    const weight_bytes = if (bits == 8) elements else elements / 2;
+    const groups = std.math.mul(usize, n, k / group_size) catch return error.InvalidMatrix;
     if (weights.len != weight_bytes or scales.len != groups or biases.len != groups or
         input_bf16.len != k or output_bf16.len != n) return error.InvalidMatrix;
 
@@ -99,7 +99,9 @@ pub fn qmatvec(bits: u8, weights: []const u8, scales: []const u16, biases: []con
 
 /// RMSNorm over f32 residual rows, writing BF16 activations like dn_norm.comp.
 pub fn rmsNorm(input_f32: []const f32, weight_f32: []const f32, output_bf16: []u16, rows: usize, width: usize, epsilon: f32) !void {
-    if (width == 0 or input_f32.len != rows * width or weight_f32.len != width or output_bf16.len != rows * width)
+    if (width == 0) return error.InvalidNorm;
+    const elements = std.math.mul(usize, rows, width) catch return error.InvalidNorm;
+    if (input_f32.len != elements or weight_f32.len != width or output_bf16.len != elements)
         return error.InvalidNorm;
     for (0..rows) |row| {
         const base = row * width;
