@@ -36,6 +36,8 @@ The correct status is therefore **backend present; Adreno 640 compatibility and 
 6. Do supported model kernels produce correct outputs against CPU references?
 7. Are storage-buffer, subgroup, format, or synchronization assumptions incompatible with Adreno 640?
 
+The Android app's Vulkan admission gate has been corrected to 1.2 in the app fork. This does not yet test the required 16-bit storage feature or prove Adreno 640 shader compatibility; `vk_layer0.c` currently reports feature bits but does not fail closed for every missing feature. The dense LFM3 path must be tested against a CPU reference on an Adreno 640 before the UI can claim GPU readiness.
+
 ## Work sequence
 
 1. Inventory complete Vulkan paths at the exact Android 0.6 engine pin, family by family.
