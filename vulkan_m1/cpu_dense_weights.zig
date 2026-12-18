@@ -2,18 +2,54 @@
 const std = @import("std");
 const cpu = @import("cpu_forward");
 const k = @import("cpu_kernels");
+const st = @import("safetensors");
 
 pub const DType = enum { u32, bf16, other };
 
 /// A non-owning tensor view. Its bytes must remain valid for the lifetime of the resulting CPU model.
 pub const TensorView = struct {
     dtype: DType,
-    shape: []const usize,
+    shape: [6]usize = @splat(0),
+    rank: usize = 0,
     bytes: []const u8,
 };
 
+pub fn view(tensor: st.Tensor) TensorView {
+    return .{
+        .dtype = switch (tensor.dtype) {
+            .u32 => .u32,
+            .bf16 => .bf16,
+            else => .other,
+        },
+        .shape = tensor.shape,
+        .rank = tensor.rank,
+        .bytes = tensor.bytes,
+    };
+}
+
 fn shapeIs(t: TensorView, expected: []const usize) bool {
-    return std.mem.eql(usize, t.shape, expected);
+    return t.rank == expected.len and std.mem.eql(usize, t.shape[0..t.rank], expected);
+}
+
+
+/// Retrieve a projection's three mapped tensors from a multi-shard Hugging Face checkpoint.
+pub fn matrixFromCheckpoint(
+    checkpoint: *st.Checkpoint,
+    weight_name: []const u8,
+    scale_name: []const u8,
+    bias_name: []const u8,
+    rows: usize,
+    cols: usize,
+) !cpu.Matrix {
+    const weights = try checkpoint.get(weight_name);
+    const scales = try checkpoint.get(scale_name);
+    const biases = try checkpoint.get(bias_name);
+    return matrix(view(weights), view(scales), view(biases), rows, cols);
+}
+
+/// Retrieve and convert a small BF16 tensor while the checkpoint mmap remains alive.
+pub fn bf16WeightsFromCheckpoint(a: std.mem.Allocator, checkpoint: *st.Checkpoint, name: []const u8, elements: usize) ![]f32 {
+    return bf16Weights(a, view(try checkpoint.get(name)), elements);
 }
 
 /// Build an MLX affine-4 group-64 matrix view without copying packed_weights words, scales or biases.
@@ -45,7 +81,7 @@ pub fn bf16Weights(a: std.mem.Allocator, tensor: TensorView, elements: usize) ![
     const bytes = std.math.mul(usize, elements, 2) catch return error.BadWeightShape;
     if (tensor.dtype != .bf16 or tensor.bytes.len != bytes) return error.BadWeightTensor;
     var shape_count: usize = 1;
-    for (tensor.shape) |dim| shape_count = std.math.mul(usize, shape_count, dim) catch return error.BadWeightShape;
+    for (tensor.shape[0..tensor.rank]) |dim| shape_count = std.math.mul(usize, shape_count, dim) catch return error.BadWeightShape;
     if (shape_count != elements) return error.BadWeightShape;
     const source = std.mem.bytesAsSlice(u16, tensor.bytes);
     const output = try a.alloc(f32, elements);
@@ -99,7 +135,7 @@ fn testMatrix(a: std.mem.Allocator, rows: usize, cols: usize, seed: usize) !stru
     const scale_bytes = std.mem.sliceAsBytes(scales);
     const bias_bytes = std.mem.sliceAsBytes(biases);
     const weight_view: TensorView = .{ .dtype = .u32, .shape = &.{ rows, cols / 8 }, .bytes = packed_weights };
-    const scale_view: TensorView = .{ .dtype = .bf16, .shape = &.{ rows, cols / k.group_size }, .bytes = scale_bytes };
+    const scale_view: TensorView = .{ .dtype = .bf16, .shape = .{ rows, cols / k.group_size, 0, 0, 0, 0 }, .rank = 2, .bytes = scale_bytes };
     const bias_view: TensorView = .{ .dtype = .bf16, .shape = &.{ rows, cols / k.group_size }, .bytes = bias_bytes };
     return .{ .matrix = try matrix(weight_view, scale_view, bias_view, rows, cols), .packed_weights = packed_weights, .scales = scales, .biases = biases };
 }
@@ -150,7 +186,7 @@ test "segmented checkpoint tensors become a bounded projection without concatena
 
 test "BF16 small weights convert with exact shape checks" {
     const bits = [_]u16{ k.f32ToBf16(1.0), k.f32ToBf16(-0.5), k.f32ToBf16(0.25) };
-    const tensor: TensorView = .{ .dtype = .bf16, .shape = &.{ 1, 3 }, .bytes = std.mem.sliceAsBytes(&bits) };
+    const tensor: TensorView = .{ .dtype = .bf16, .shape = .{ 1, 3, 0, 0, 0, 0 }, .rank = 2, .bytes = std.mem.sliceAsBytes(&bits) };
     const values = try bf16Weights(std.testing.allocator, tensor, 3);
     defer std.testing.allocator.free(values);
     try std.testing.expectEqualSlices(f32, &.{ 1.0, -0.5, 0.25 }, values);
