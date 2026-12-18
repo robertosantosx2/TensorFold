@@ -517,4 +517,3 @@ test "segmented projection preserves stacked row order without copying packed we
     try std.testing.expectEqualSlices(u16, &expected_second, actual[2..5]);
     try std.testing.expect(projection.valid());
 }
-
