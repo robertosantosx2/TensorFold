@@ -18,6 +18,12 @@ Consequently, do not start a dense GPU parity or performance campaign against Ad
 1. Another model with a complete Vulkan path in the Android 0.6 pin is selected; or
 2. LFM3 Vulkan backend implementation is explicitly scoped, implemented, and independently tested.
 
+## Related Android work (separate from LFM3)
+
+- [Engine PR #4](https://github.com/ThinkOffApp/TensorFold/pull/4) changes Qwen4 Vulkan expert-cache/LM-head bindings for storage-buffer limits. It targets the Android 0.4.2 engine line and is not an LFM3 backend.
+- [Engine PR #3](https://github.com/ThinkOffApp/TensorFold/pull/3) changes Qwen4 cache budgeting for 8 GB phones. It does not supply LFM3 execution support or prove a 6 GB fit.
+- [App PR #8](https://github.com/ThinkOffApp/tensorfold-android/pull/8) covers Connect tool-call round trips; avoid duplicating that work while it remains open.
+
 ## Validation sequence after backend admission
 
 1. Pin exact model revision and validate manifest/tensor names, shapes, dtypes, and hashes.
