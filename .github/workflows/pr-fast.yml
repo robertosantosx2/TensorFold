@@ -79,7 +79,7 @@ jobs:
           use-cache: false
       - name: Zig format and Windows portable paths
         run: |
-          zig fmt --check build.zig zig vulkan_m1/cpu_dense_kernels.zig vulkan_m1/cpu_dense_forward.zig vulkan_m1/cpu_dense_weights.zig vulkan_m1/cpu_memory_budget.zig
+          zig fmt --check build.zig zig vulkan_m1/cpu_dense_kernels.zig vulkan_m1/cpu_dense_forward.zig vulkan_m1/cpu_dense_weights.zig engines/vulkan_tf/src/safetensors.zig vulkan_m1/cpu_memory_budget.zig
           zig test vulkan_m1/cpu_memory_budget.zig -O ReleaseFast
-          zig test --dep cpu_forward --dep cpu_kernels -Mroot=vulkan_m1/cpu_dense_weights.zig --dep cpu_kernels -Mcpu_forward=vulkan_m1/cpu_dense_forward.zig -Mcpu_kernels=vulkan_m1/cpu_dense_kernels.zig -O ReleaseFast
+          zig test --dep cpu_forward --dep cpu_kernels -Mroot=vulkan_m1/cpu_dense_weights.zig --dep cpu_kernels -Mcpu_forward=vulkan_m1/cpu_dense_forward.zig -Mcpu_kernels=vulkan_m1/cpu_dense_kernels.zig --dep os -Mos=engines/vulkan_tf/src/os.zig -Msafetensors=engines/vulkan_tf/src/safetensors.zig -O ReleaseFast
           zig test zig/tests/portable_names.zig
