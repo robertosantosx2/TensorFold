@@ -9,9 +9,9 @@ pub const Matrix = struct {
     fn valid(m: Matrix) bool {
         if ((m.bits != 4 and m.bits != 8) or m.rows == 0 or m.cols == 0 or m.cols % k.group_size != 0) return false;
         const elems = std.math.mul(usize, m.rows, m.cols) catch return false;
-        const packed = if (m.bits == 8) elems else elems / 2;
+        const packed_len = if (m.bits == 8) elems else elems / 2;
         const groups = std.math.mul(usize, m.rows, m.cols / k.group_size) catch return false;
-        return m.weights.len == packed and m.scales.len == groups and m.biases.len == groups;
+        return m.weights.len == packed_len and m.scales.len == groups and m.biases.len == groups;
     }
 };
 pub const LayerKind = enum { convolution, full_attention, sliding_attention };
