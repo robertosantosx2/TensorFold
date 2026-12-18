@@ -83,7 +83,7 @@ pub fn qmatvec(bits: u8, weights: []const u8, scales: []const u16, biases: []con
                 const x = bf16ToF32(input_bf16[input_base + i]);
                 const q: u8 = if (bits == 8) weights[weight_base + i] else blk: {
                     const packed_byte = weights[weight_base + i / 2];
-                    break :blk if (i & 1 == 0) packed_byte & 0x0f else packed >> 4;
+                    break :blk if (i & 1 == 0) packed_byte & 0x0f else packed_byte >> 4;
                 };
                 dot = @mulAdd(f32, @as(f32, @floatFromInt(q)), x, dot);
                 input_sum += x;
@@ -399,7 +399,7 @@ test "Q4 and Q8 packed row projections match dequantized CPU reference" {
                 const wb = row * (k * @as(usize, bits) / 8);
                 const q: u8 = if (bits == 8) w[wb + i] else blk: {
                     const packed_byte = w[wb + i / 2];
-                    break :blk if (i & 1 == 0) packed_byte & 0x0f else packed >> 4;
+                    break :blk if (i & 1 == 0) packed_byte & 0x0f else packed_byte >> 4;
                 };
                 const dequant = @mulAdd(f32, @as(f32, @floatFromInt(q)), bf16ToF32(s[group]), bf16ToF32(b[group]));
                 reference = @mulAdd(f32, dequant, bf16ToF32(input[i]), reference);
