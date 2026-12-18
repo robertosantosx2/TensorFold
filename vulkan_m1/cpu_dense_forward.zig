@@ -490,3 +490,29 @@ test "forward refuses malformed embedding and context overflow" {
     _ = try forwardToken(&model, &scratch, embedding);
     try std.testing.expectError(error.ContextFull, forwardToken(&model, &scratch, embedding));
 }
+
+test "segmented projection preserves stacked row order without copying packed weights" {
+    var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const first = try makeMatrix(a, 2, 128, 11);
+    const second = try makeMatrix(a, 3, 128, 17);
+    const projection = Projection{
+        .parts = .{ first, second, undefined, undefined },
+        .part_count = 2,
+        .rows = 5,
+        .cols = 128,
+    };
+    var input: [128]u16 = undefined;
+    for (&input, 0..) |*value, i| value.* = k.f32ToBf16(@as(f32, @floatFromInt(@as(i32, @intCast(i % 19)) - 9)) * 0.125);
+    var actual: [5]u16 = undefined;
+    var expected_first: [2]u16 = undefined;
+    var expected_second: [3]u16 = undefined;
+    try project(projection, &input, &actual);
+    try projectMatrix(first, &input, &expected_first);
+    try projectMatrix(second, &input, &expected_second);
+    try std.testing.expectEqualSlices(u16, &expected_first, actual[0..2]);
+    try std.testing.expectEqualSlices(u16, &expected_second, actual[2..5]);
+    try std.testing.expect(projection.valid());
+}
+
