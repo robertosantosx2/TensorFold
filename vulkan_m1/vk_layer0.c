@@ -59,6 +59,7 @@ typedef struct {
     VkDescriptorSet sets[MAX_SETS];
     uint32_t set_count;
     uint32_t max_storage_buffer_range;
+    VkDeviceSize min_storage_buffer_offset_alignment;
 } VkCtx;
 
 static void drop_buf(VkCtx *c, VkBuf *b) {
@@ -144,8 +145,19 @@ void *tf_vk_l0_open(const TfVkSpv *pipes, uint32_t pipe_count) {
         goto fail;
     }
     uint32_t max_bindings = 0;
-    for (uint32_t i = 0; i < pipe_count; ++i)
+    for (uint32_t i = 0; i < pipe_count; ++i) {
+        if (pipes[i].binding_count > 16) {
+            fprintf(stderr, "VK_CAPS_REJECT reason=pipeline_binding_count_over_16 pipe=%u count=%u\n",
+                    i, pipes[i].binding_count);
+            goto fail;
+        }
+        if (pipes[i].pc_bytes > props2.properties.limits.maxPushConstantsSize) {
+            fprintf(stderr, "VK_CAPS_REJECT reason=push_constant_limit pipe=%u required=%u available=%u\n",
+                    i, pipes[i].pc_bytes, props2.properties.limits.maxPushConstantsSize);
+            goto fail;
+        }
         if (pipes[i].binding_count > max_bindings) max_bindings = pipes[i].binding_count;
+    }
     if (props2.properties.limits.maxPerStageDescriptorStorageBuffers < max_bindings ||
         props2.properties.limits.maxDescriptorSetStorageBuffers < max_bindings) {
         fprintf(stderr, "VK_CAPS_REJECT reason=storage_buffer_descriptor_limit required=%u per_stage=%u set=%u\n",
@@ -155,6 +167,8 @@ void *tf_vk_l0_open(const TfVkSpv *pipes, uint32_t pipe_count) {
         goto fail;
     }
     c->max_storage_buffer_range = props2.properties.limits.maxStorageBufferRange;
+    c->min_storage_buffer_offset_alignment =
+            props2.properties.limits.minStorageBufferOffsetAlignment;
     if (c->max_storage_buffer_range == 0) {
         fprintf(stderr, "VK_CAPS_REJECT reason=maxStorageBufferRange_zero\n");
         goto fail;
@@ -422,7 +436,9 @@ int32_t tf_vk_l0_make_set_ranged(void *opaque, uint32_t pipe_id, const int32_t *
         if (off > c->bufs[bid].size) return -1;
         uint64_t remaining = c->bufs[bid].size - off;
         uint64_t rng = (ranges && ranges[i] > 0) ? ranges[i] : remaining;
-        if (rng > remaining || rng > c->max_storage_buffer_range) {
+        VkDeviceSize align = c->min_storage_buffer_offset_alignment;
+        if (rng == 0 || (align > 1 && off % align != 0)
+                || rng > remaining || rng > c->max_storage_buffer_range) {
             fprintf(stderr, "VK_L0_ERR reason=descriptor_range_invalid offset=%llu range=%llu buffer=%llu max=%u\n",
                     (unsigned long long)off, (unsigned long long)rng,
                     (unsigned long long)c->bufs[bid].size, c->max_storage_buffer_range);
