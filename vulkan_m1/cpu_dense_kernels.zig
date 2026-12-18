@@ -227,7 +227,6 @@ pub fn lfm3Attention(q_f32: []const f32, k_cache_bf16: []const u16, v_cache_bf16
     for (0..tokens) |t| {
         const pos = pos0 + t;
         const lo = if (window > 0 and pos + 1 > window) pos + 1 - window else 0;
-        const key_count = pos + 1 - lo;
         for (0..nh) |head| {
             const kv_head = head / (nh / nkv);
             const q_base = (t * nh + head) * d;
@@ -249,8 +248,6 @@ pub fn lfm3Attention(q_f32: []const f32, k_cache_bf16: []const u16, v_cache_bf16
                 const v_base = key_pos * cache_stride + kv_head * d;
                 for (0..d) |i| accum[i] = @mulAdd(f32, probability, bf16ToF32(v_cache_bf16[v_base + i]), accum[i]);
             }
-            const attended_bf16 = f32ToBf16(0.0);
-            _ = attended_bf16;
             const gate = if (gate_bf16.len == 0) 1.0 else blk: {
                 const x = bf16ToF32(gate_bf16[t * nh + head]);
                 const e = @exp(-@abs(x));
