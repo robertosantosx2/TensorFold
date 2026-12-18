@@ -448,3 +448,25 @@ test "LFM3 attention is causal across a two-token batch" {
         try std.testing.expectEqual(f32ToBf16(2.0), out[d + i]);
     }
 }
+
+
+test "Q4 and Q8 kernels reject malformed dimensions and buffers" {
+    var raw: [64]u16 = @splat(f32ToBf16(0.5));
+    var weights: [32]u8 = @splat(0);
+    var scales: [1]u16 = .{f32ToBf16(0.0)};
+    var biases: [1]u16 = .{f32ToBf16(0.5)};
+    var output: [1]u16 = undefined;
+
+    try std.testing.expectError(
+        error.InvalidQuantization,
+        quantizeRows(4, &raw, &weights, &scales, &biases, 1, 63),
+    );
+    try std.testing.expectError(
+        error.InvalidQuantization,
+        quantizeRows(4, &raw, weights[0..31], &scales, &biases, 1, 64),
+    );
+    try std.testing.expectError(
+        error.InvalidMatrix,
+        qmatvec(4, weights[0..31], &scales, &biases, &raw, &output, 1, 64),
+    );
+}
