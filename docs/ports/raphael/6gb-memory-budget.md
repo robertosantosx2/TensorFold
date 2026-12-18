@@ -10,7 +10,7 @@ Pinned Android 0.6 engine base: `a9e3f7a7b8357f000118165fce48bf8b7e7d6bed`.
 
 A model is not a candidate merely because its checkpoint is small enough. First confirm that the pinned engine contains a complete backend path for that model on Android/Vulkan: model loader, tensor admission, execution graph, kernels, shader compilation, and correctness tests.
 
-Static inspection at the pin found LFM3 configuration and host-side weight admission, but not the family Vulkan backend/model/forward modules. LFM3 therefore remains a potential future backend-port target, not a currently demonstrated runnable Vulkan model.
+Static inspection at the pin confirms LFM3 has an Android Vulkan path through the shared dense engine (`vulkan_m1/vk_dense.zig` → `vk_dense_chat.zig` → `vk_android_chat.zig`). This establishes backend presence, not Adreno 640 compatibility or a 6 GB fit.
 
 ## Budget accounting
 
@@ -28,7 +28,9 @@ Measure cold start and steady state separately. Include concurrent app/UI/servic
 ## Candidate policy
 
 - No model is declared to fit until a real Android load/prefill/decode run survives sustained operation with headroom.
-- Do not use the historical LFM3 checkpoint size or conversion ratio as a substitute for Vulkan execution availability.
+- The dense Vulkan engine defaults to 8-bit weight quantization while loading and keeps model weights resident in Vulkan buffers; it reads embedding rows from the model files per token. This reduces resident weight size but still competes for the phone's unified RAM.
+- The dense engine has an optional 4-bit mode (`TF_VK_DENSE_BITS=4`), but its own source records material output divergence for MiniCPM5-2B at 4 bits. Do not enable 4-bit as a memory workaround without model-specific LFM3 parity and quality evidence.
+- Do not use the historical LFM3 checkpoint size or conversion ratio as a substitute for actual load and inference measurements.
 - Avoid 15B/35B classes as initial 6 GB targets absent a demonstrated architecture-specific sparse/offload path and measured budget.
 - Compare exact and fast/cache modes only after verifying their correctness and documenting quality trade-offs.
 
@@ -53,6 +55,7 @@ Measure cold start and steady state separately. Include concurrent app/UI/servic
 - Record model revision, engine commit, app commit, Android build, driver, backend, mode, context, concurrency, and test prompts.
 - Report PSS, native, Vulkan, and system memory as separate measurements.
 - Fail closed on allocation failure; never silently claim GPU execution after CPU fallback unless the UI clearly reports it.
+- The engine's `checkMemory` estimates dense weight and context-state requirements and compares them with `/proc/meminfo` `MemAvailable`, allowing a 1 GiB reclaim margin. This is an admission heuristic, not a measured Android PSS/Vulkan heap budget.
 - No claim of 6 GB fit without on-device evidence.
 
 No ADB or phone changes are authorized by this plan.
