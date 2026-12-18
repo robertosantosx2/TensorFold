@@ -138,17 +138,22 @@ pub fn lfm3Prep(qkv_bf16: []const u16, rope_cos_sin: []const f32, norm_weights: 
 {
     const d: usize = 128;
     const half: usize = 64;
-    if (nh == 0 or nkv == 0 or nh % nkv != 0 or qkv_stride < (nh + 2 * nkv) * d)
-        return error.InvalidPrep;
+    if (nh == 0 or nkv == 0 or nh % nkv != 0) return error.InvalidPrep;
+    const q_heads_width = std.math.mul(usize, nh, d) catch return error.InvalidPrep;
+    const kv_heads_width = std.math.mul(usize, nkv, d) catch return error.InvalidPrep;
+    const required_stride = std.math.add(usize, q_heads_width, std.math.mul(usize, kv_heads_width, 2) catch return error.InvalidPrep) catch return error.InvalidPrep;
+    const required_with_gate = std.math.add(usize, required_stride, nh) catch return error.InvalidPrep;
+    const cache_positions = std.math.add(usize, pos0, tokens) catch return error.InvalidPrep;
+    if (qkv_stride < required_stride) return error.InvalidPrep;
     const qkv_count = std.math.mul(usize, qkv_stride, tokens) catch return error.InvalidPrep;
-    const q_count = std.math.mul(usize, nh * d, tokens) catch return error.InvalidPrep;
-    const cache_count = std.math.mul(usize, nkv * d, pos0 + tokens) catch return error.InvalidPrep;
-    const rope_count = std.math.mul(usize, (pos0 + tokens), half * 2) catch return error.InvalidPrep;
+    const q_count = std.math.mul(usize, q_heads_width, tokens) catch return error.InvalidPrep;
+    const cache_count = std.math.mul(usize, kv_heads_width, cache_positions) catch return error.InvalidPrep;
+    const rope_count = std.math.mul(usize, cache_positions, half * 2) catch return error.InvalidPrep;
     if (qkv_bf16.len != qkv_count or q_out_f32.len != q_count or
         k_cache_bf16.len < cache_count or v_cache_bf16.len < cache_count or
         rope_cos_sin.len < rope_count or (qk_norm and norm_weights.len < 2 * d) or
-        (gate_out_bf16.len != 0 and gate_out_bf16.len != tokens * nh) or
-        (gate_out_bf16.len != 0 and qkv_stride < (nh + 2 * nkv) * d + nh))
+        (gate_out_bf16.len != 0 and gate_out_bf16.len != (std.math.mul(usize, tokens, nh) catch return error.InvalidPrep)) or
+        (gate_out_bf16.len != 0 and qkv_stride < required_with_gate))
         return error.InvalidPrep;
 
     for (0..tokens) |t| {
@@ -212,14 +217,16 @@ pub fn lfm3Attention(q_f32: []const f32, k_cache_bf16: []const u16, v_cache_bf16
 {
     const d: usize = 128;
     if (nh == 0 or nkv == 0 or nh % nkv != 0) return error.InvalidAttention;
-    const q_count = std.math.mul(usize, tokens, nh * d) catch return error.InvalidAttention;
+    const q_width = std.math.mul(usize, nh, d) catch return error.InvalidAttention;
+    const cache_stride = std.math.mul(usize, nkv, d) catch return error.InvalidAttention;
+    const q_count = std.math.mul(usize, tokens, q_width) catch return error.InvalidAttention;
     const out_count = q_count;
-    const cache_stride = nkv * d;
+    const gate_count = std.math.mul(usize, tokens, nh) catch return error.InvalidAttention;
     if (k_cache_bf16.len != v_cache_bf16.len or k_cache_bf16.len % cache_stride != 0)
         return error.InvalidAttention;
     const capacity = k_cache_bf16.len / cache_stride;
     if (pos0 > capacity or tokens > capacity - pos0 or q_f32.len != q_count or output_bf16.len != out_count or
-        (gate_bf16.len != 0 and gate_bf16.len != tokens * nh))
+        (gate_bf16.len != 0 and gate_bf16.len != gate_count))
         return error.InvalidAttention;
 
     const scale = 1.0 / @sqrt(@as(f32, @floatFromInt(d)));
