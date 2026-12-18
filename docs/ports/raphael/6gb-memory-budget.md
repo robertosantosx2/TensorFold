@@ -1,47 +1,52 @@
 # Raphael / 6 GB Android memory budget
 
-Status: PLAN — no device measurements have been collected.
+Status: PLAN — no device measurements or model-fit claims.
 
-Target:
-- Xiaomi Mi 9T Pro (raphael), Snapdragon 855, 6 GB physical RAM.
-- Android remains the installed operating system.
-- Initial model candidate: LFM3-1.7B dense, BF16 source converted to 8-bit at load.
+Target: Xiaomi Mi 9T Pro (raphael), Snapdragon 855 / SM8150, Adreno 640, Android ARM64, 6 GB physical RAM.
 
-## Budget domains
+Pinned Android 0.6 engine base: `a9e3f7a7b8357f000118165fce48bf8b7e7d6bed`.
 
-Measure separately; do not treat them as one pool:
-- Android process PSS/RSS and Java heap.
-- Native allocations and mapped model files.
-- Vulkan device-local heap and driver allocations.
-- System-wide MemAvailable / pressure.
-- Temporary peak during model load and first prefill.
-- Audio recognition and TTS overhead while inference is active.
+## Admission gate before memory tuning
 
-## Policy goals
+A model is not a candidate merely because its checkpoint is small enough. First confirm that the pinned engine contains a complete backend path for that model on Android/Vulkan: model loader, tensor admission, execution graph, kernels, shader compilation, and correctness tests.
 
-1. Derive a conservative runtime budget from live Android memory information.
-2. Reserve headroom for Android, GPU driver, UI, and voice services.
-3. Bound model loading peaks and Vulkan allocations.
-4. Prefer graceful refusal / model unload over LMK termination.
-5. Make cache and context limits explicit and observable.
-6. Keep defaults safe; expose advanced overrides only with validation.
+Static inspection at the pin found LFM3 configuration and host-side weight admission, but not the family Vulkan backend/model/forward modules. LFM3 therefore remains a potential future backend-port target, not a currently demonstrated runnable Vulkan model.
 
-## Model order
+## Budget accounting
 
-1. LFM3-1.7B: first candidate; still requires real peak-memory measurement.
-2. MiniCPM5-2B: only after LFM3 passes with comfortable headroom.
-3. 15B and 35B MoE: out of initial 6 GB acceptance scope.
+Track these separately; never add unlike metrics without explaining the accounting boundary:
 
-## Acceptance criteria
+- Android process PSS / Java heap and app-owned allocations.
+- Native allocations and allocator overhead.
+- File-backed mappings and resident pages.
+- Vulkan device-local heap usage and budget, when the driver exposes it.
+- Android system memory pressure and MemAvailable.
+- Peak transient memory during model open, tensor conversion, upload, prefill, decode, and voice capture/TTS.
 
-- Record cold-start, load peak, steady-state, prefill peak, decode, and unload memory.
-- No OOM / LMK under the defined test sequence.
-- Memory budget accounts for GPU and system headroom, not only Java heap.
-- Tests cover low-memory refusal and cleanup after failed loads.
-- No hard-coded claim that 6 GB is sufficient before measurements.
+Measure cold start and steady state separately. Include concurrent app/UI/service overhead and model download staging. Do not infer available memory from the marketed 6 GB alone.
 
-## Upstream candidate
+## Candidate policy
 
-- TensorFold PR #3: review its cache policy and adapt only after calculating the 6 GB budget; PR's 8 GB target does not establish 6 GB viability.
+- No model is declared to fit until a real Android load/prefill/decode run survives sustained operation with headroom.
+- Do not use the historical LFM3 checkpoint size or conversion ratio as a substitute for Vulkan execution availability.
+- Avoid 15B/35B classes as initial 6 GB targets absent a demonstrated architecture-specific sparse/offload path and measured budget.
+- Compare exact and fast/cache modes only after verifying their correctness and documenting quality trade-offs.
 
-Pinned engine base: a9e3f7a7b8357f000118165fce48bf8b7e7d6bed (Android 0.6).
+## Required measurements
+
+1. Device RAM and Android version from a user-authorized read-only diagnostic session.
+2. Baseline app PSS and system MemAvailable before model load.
+3. Peak PSS/native allocations during model load and prefill.
+4. Vulkan heap and allocation usage where available.
+5. Peak and steady decode memory, with context length and concurrency stated.
+6. Voice-on vs voice-off incremental memory.
+7. Repeated open/close and low-memory recovery behavior.
+
+## Acceptance
+
+- Record model revision, engine commit, app commit, Android build, driver, backend, mode, context, concurrency, and test prompts.
+- Report PSS, native, Vulkan, and system memory as separate measurements.
+- Fail closed on allocation failure; never silently claim GPU execution after CPU fallback unless the UI clearly reports it.
+- No claim of 6 GB fit without on-device evidence.
+
+No ADB or phone changes are authorized by this plan.
