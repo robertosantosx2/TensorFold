@@ -129,6 +129,168 @@ pub fn swiglu(gate_bf16: []const u16, up_bf16: []const u16, output_bf16: []u16) 
 }
 
 
+
+/// LFM3 attention preparation: optional Q/K RMSNorm, rotate-half RoPE, and K/V cache writes.
+/// The QKV row is [Q(nh*128) | K(nkv*128) | V(nkv*128) | optional gate].
+pub fn lfm3Prep(qkv_bf16: []const u16, rope_cos_sin: []const f32, norm_weights: []const f32,
+    q_out_f32: []f32, k_cache_bf16: []u16, v_cache_bf16: []u16,
+    nh: usize, nkv: usize, qkv_stride: usize, tokens: usize, pos0: usize, qk_norm: bool, epsilon: f32) !void
+{
+    const d: usize = 128;
+    const half: usize = 64;
+    if (nh == 0 or nkv == 0 or nh % nkv != 0 or qkv_stride < (nh + 2 * nkv) * d)
+        return error.InvalidPrep;
+    const qkv_count = std.math.mul(usize, qkv_stride, tokens) catch return error.InvalidPrep;
+    const q_count = std.math.mul(usize, nh * d, tokens) catch return error.InvalidPrep;
+    const cache_count = std.math.mul(usize, nkv * d, pos0 + tokens) catch return error.InvalidPrep;
+    const rope_count = std.math.mul(usize, (pos0 + tokens), half * 2) catch return error.InvalidPrep;
+    if (qkv_bf16.len != qkv_count or q_out_f32.len != q_count or
+        k_cache_bf16.len < cache_count or v_cache_bf16.len < cache_count or
+        rope_cos_sin.len < rope_count or (qk_norm and norm_weights.len < 2 * d))
+        return error.InvalidPrep;
+
+    for (0..tokens) |t| {
+        const row = t * qkv_stride;
+        const pos = pos0 + t;
+        for (0..nh + nkv) |head_index| {
+            const is_q = head_index < nh;
+            const head = if (is_q) head_index else head_index - nh;
+            const src = if (is_q) row + head * d else row + nh * d + head * d;
+            var norm_sum: f32 = 0.0;
+            if (qk_norm) {
+                for (0..half) |i| {
+                    const a = bf16ToF32(qkv_bf16[src + i]);
+                    const b = bf16ToF32(qkv_bf16[src + i + half]);
+                    norm_sum = @mulAdd(f32, a, a, norm_sum);
+                    norm_sum = @mulAdd(f32, b, b, norm_sum);
+                }
+            }
+            const inv = if (qk_norm) 1.0 / @sqrt(norm_sum / @as(f32, @floatFromInt(d)) + epsilon) else 1.0;
+            const norm_base = if (is_q) 0 else d;
+            for (0..half) |i| {
+                var a = bf16ToF32(qkv_bf16[src + i]);
+                var b = bf16ToF32(qkv_bf16[src + i + half]);
+                if (qk_norm) {
+                    const na = bf16ToF32(f32ToBf16(a * inv));
+                    const nb = bf16ToF32(f32ToBf16(b * inv));
+                    a = bf16ToF32(f32ToBf16(norm_weights[norm_base + i] * na));
+                    b = bf16ToF32(f32ToBf16(norm_weights[norm_base + i + half] * nb));
+                }
+                const rope_index = (pos * half + i) * 2;
+                const cosine = rope_cos_sin[rope_index];
+                const sine = rope_cos_sin[rope_index + 1];
+                const ra = @mulAdd(f32, -b, sine, a * cosine);
+                const rb = @mulAdd(f32, a, sine, b * cosine);
+                if (is_q) {
+                    const dst = (t * nh + head) * d;
+                    q_out_f32[dst + i] = bf16ToF32(f32ToBf16(ra));
+                    q_out_f32[dst + i + half] = bf16ToF32(f32ToBf16(rb));
+                } else {
+                    const dst = pos * (nkv * d) + head * d;
+                    k_cache_bf16[dst + i] = f32ToBf16(ra);
+                    k_cache_bf16[dst + i + half] = f32ToBf16(rb);
+                    const value_src = row + nh * d + nkv * d + head * d;
+                    v_cache_bf16[dst + i] = qkv_bf16[value_src + i];
+                    v_cache_bf16[dst + i + half] = qkv_bf16[value_src + i + half];
+                }
+            }
+        }
+    }
+}
+
+/// Causal grouped-query attention for the LFM3 dense path, including the optional per-head output gate.
+/// A zero-length gate slice disables gating; otherwise it must contain tokens*nh BF16 values.
+pub fn lfm3Attention(q_f32: []const f32, k_cache_bf16: []const u16, v_cache_bf16: []const u16,
+    gate_bf16: []const u16, output_bf16: []u16, nh: usize, nkv: usize,
+    tokens: usize, pos0: usize, window: usize) !void
+{
+    const d: usize = 128;
+    if (nh == 0 or nkv == 0 or nh % nkv != 0) return error.InvalidAttention;
+    const q_count = std.math.mul(usize, tokens, nh * d) catch return error.InvalidAttention;
+    const out_count = q_count;
+    const cache_stride = nkv * d;
+    if (k_cache_bf16.len != v_cache_bf16.len or k_cache_bf16.len % cache_stride != 0)
+        return error.InvalidAttention;
+    const capacity = k_cache_bf16.len / cache_stride;
+    if (pos0 > capacity or tokens > capacity - pos0 or q_f32.len != q_count or output_bf16.len != out_count or
+        (gate_bf16.len != 0 and gate_bf16.len != tokens * nh))
+        return error.InvalidAttention;
+
+    const scale = 1.0 / @sqrt(@as(f32, @floatFromInt(d)));
+    var accum: [d]f32 = undefined;
+    for (0..tokens) |t| {
+        const pos = pos0 + t;
+        const lo = if (window > 0 and pos + 1 > window) pos + 1 - window else 0;
+        const key_count = pos + 1 - lo;
+        for (0..nh) |head| {
+            const kv_head = head / (nh / nkv);
+            const q_base = (t * nh + head) * d;
+            var max_score: f32 = -3.0e38;
+            for (lo..pos + 1) |key_pos| {
+                const k_base = key_pos * cache_stride + kv_head * d;
+                var score: f32 = 0.0;
+                for (0..d) |i| score = @mulAdd(f32, q_f32[q_base + i], bf16ToF32(k_cache_bf16[k_base + i]), score);
+                max_score = @max(max_score, score * scale);
+            }
+            @memset(&accum, 0.0);
+            var denominator: f32 = 0.0;
+            for (lo..pos + 1) |key_pos| {
+                const k_base = key_pos * cache_stride + kv_head * d;
+                var score: f32 = 0.0;
+                for (0..d) |i| score = @mulAdd(f32, q_f32[q_base + i], bf16ToF32(k_cache_bf16[k_base + i]), score);
+                const probability = @exp(score * scale - max_score);
+                denominator += probability;
+                const v_base = key_pos * cache_stride + kv_head * d;
+                for (0..d) |i| accum[i] = @mulAdd(f32, probability, bf16ToF32(v_cache_bf16[v_base + i]), accum[i]);
+            }
+            const gate = if (gate_bf16.len == 0) 1.0 else blk: {
+                const x = bf16ToF32(gate_bf16[t * nh + head]);
+                const e = @exp(-@abs(x));
+                break :blk (if (x < 0) e else 1.0) / (1.0 + e);
+            };
+            for (0..d) |i| output_bf16[q_base + i] = f32ToBf16((accum[i] / denominator) * gate);
+        }
+        _ = key_count;
+    }
+}
+
+test "LFM3 prep writes rotate-half Q and K plus unmodified V" {
+    const d: usize = 128;
+    var qkv: [d * 3]u16 = undefined;
+    for (0..d) |i| {
+        qkv[i] = f32ToBf16(0.25);
+        qkv[d + i] = f32ToBf16(0.5);
+        qkv[2 * d + i] = f32ToBf16(-0.75);
+    }
+    var rope: [64 * 2]f32 = undefined;
+    for (0..64) |i| {
+        rope[i * 2] = 1.0;
+        rope[i * 2 + 1] = 0.0;
+    }
+    var q: [d]f32 = undefined;
+    var kc: [d]u16 = undefined;
+    var vc: [d]u16 = undefined;
+    try lfm3Prep(&qkv, &rope, &.{}, &q, &kc, &vc, 1, 1, d * 3, 1, 0, false, 1e-5);
+    for (q) |x| try std.testing.expectApproxEqAbs(@as(f32, 0.25), x, 0.001);
+    for (kc) |x| try std.testing.expectEqual(f32ToBf16(0.5), x);
+    for (vc) |x| try std.testing.expectEqual(f32ToBf16(-0.75), x);
+}
+
+test "LFM3 causal attention with one cached token returns its value" {
+    const d: usize = 128;
+    var q: [d]f32 = undefined;
+    var k: [d]u16 = undefined;
+    var v: [d]u16 = undefined;
+    var out: [d]u16 = undefined;
+    for (0..d) |i| {
+        q[i] = 1.0;
+        k[i] = f32ToBf16(0.0);
+        v[i] = f32ToBf16(@as(f32, @floatFromInt(@as(i32, @intCast(i % 9)) - 4)) * 0.125);
+    }
+    try lfm3Attention(&q, &k, &v, &.{}, &out, 1, 1, 1, 0, 0);
+    try std.testing.expectEqualSlices(u16, &v, &out);
+}
+
 /// LFM3 gated short convolution. State stores the last L-1 BF16-rounded B*x values per channel.
 pub fn lfm3Conv(bcx_bf16: []const u16, weights_f32: []const f32, state_f32: []f32,
     output_bf16: []u16, hidden: usize, tokens: usize, taps: usize) !void
