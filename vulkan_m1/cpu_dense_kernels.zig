@@ -470,7 +470,8 @@ pub fn dequantRow(bits: u8, weights: []const u8, scales: []const u16, biases: []
     if (weights.len != weight_bytes or scales.len != groups or biases.len != groups or output_bf16.len != k)
         return error.InvalidEmbedding;
 
-    const row_weight_base = row * (k * @as(usize, bits) / 8);
+    const row_weight_stride = if (bits == 8) k else k / 2;
+    const row_weight_base = row * row_weight_stride;
     const row_group_base = row * groups_per_row;
     for (0..k) |i| {
         const q: u8 = if (bits == 8) weights[row_weight_base + i] else blk: {
