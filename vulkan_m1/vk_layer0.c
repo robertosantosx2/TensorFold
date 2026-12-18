@@ -235,7 +235,13 @@ void *tf_vk_l0_open(const TfVkSpv *pipes, uint32_t pipe_count) {
     CHECK(vkCreateDevice(c->phys, &dci, NULL, &c->device));
     vkGetDeviceQueue(c->device, c->family, 0, &c->queue);
 
-    VkDescriptorPoolSize dps = { VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, MAX_SETS * 8 };
+    /* Every allocated set can contain up to max_bindings storage descriptors.
+       Size the pool to the layouts actually requested, not a stale fixed 8/set. */
+    uint32_t pool_descriptors_per_set = max_bindings ? max_bindings : 1;
+    VkDescriptorPoolSize dps = {
+        VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
+        MAX_SETS * pool_descriptors_per_set
+    };
     VkDescriptorPoolCreateInfo dpci = {
         .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,
         .maxSets = MAX_SETS,
