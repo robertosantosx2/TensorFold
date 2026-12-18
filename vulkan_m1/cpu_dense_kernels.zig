@@ -91,7 +91,7 @@ pub fn qmatvec(bits: u8, weights: []const u8, scales: []const u16, biases: []con
             const group_index = row * groups_per_row + g;
             const scale = bf16ToF32(scales[group_index]);
             const bias = bf16ToF32(biases[group_index]);
-            total += @mulAdd(dot, scale, bias * input_sum);
+            total += @mulAdd(f32, dot, scale, bias * input_sum);
         }
         output_bf16[row] = f32ToBf16(total);
     }
@@ -104,7 +104,7 @@ pub fn rmsNorm(input_f32: []const f32, weight_f32: []const f32, output_bf16: []u
     for (0..rows) |row| {
         const base = row * width;
         var sum_sq: f32 = 0.0;
-        for (0..width) |i| sum_sq = @mulAdd(input_f32[base + i], input_f32[base + i], sum_sq);
+        for (0..width) |i| sum_sq = @mulAdd(f32, input_f32[base + i], input_f32[base + i], sum_sq);
         const inv = 1.0 / @sqrt(sum_sq / @as(f32, @floatFromInt(width)) + epsilon);
         for (0..width) |i| output_bf16[base + i] = f32ToBf16(weight_f32[i] * (input_f32[base + i] * inv));
     }
@@ -162,7 +162,7 @@ test "Q4 and Q8 packed row projections match dequantized CPU reference" {
                     break :blk if (i & 1 == 0) packed & 0x0f else packed >> 4;
                 };
                 const dequant = @mulAdd(@as(f32, @floatFromInt(q)), bf16ToF32(s[group]), bf16ToF32(b[group]));
-                reference = @mulAdd(dequant, bf16ToF32(input[i]), reference);
+                reference = @mulAdd(f32, dequant, bf16ToF32(input[i]), reference);
             }
             try expectBf16Close(out[row], reference, 0.12);
         }
