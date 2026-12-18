@@ -411,7 +411,7 @@ test "Q4 and Q8 packed row projections match dequantized CPU reference" {
 
 test "RMSNorm writes finite BF16 rows" {
     const input = [_]f32{ 1, -2, 3, -4, 0.5, 0.25, -0.5, 2 };
-    const weight = [_]f32{ 1, 0.5, 2, 1, 1, 1, 0.5, 1 };
+    const weight = [_]f32{ 1, 0.5, 2, 1 };
     var out: [8]u16 = undefined;
     try rmsNorm(&input, &weight, &out, 2, 4, 1e-5);
     for (out) |v| try std.testing.expect(std.math.isFinite(bf16ToF32(v)));
