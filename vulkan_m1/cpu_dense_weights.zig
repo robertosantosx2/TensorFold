@@ -54,11 +54,13 @@ pub fn bf16WeightsFromCheckpoint(a: std.mem.Allocator, checkpoint: *st.Checkpoin
 }
 
 /// Build an MLX affine-4 group-64 matrix view without copying packed_weights words, scales or biases.
-pub fn matrix(weights: TensorView, scales: TensorView, biases: TensorView, rows: usize, cols: usize) !cpu.Matrix {
-    if (rows == 0 or cols == 0 or cols % k.group_size != 0) return error.BadMatrixShape;
-    const weight_cols = cols / 8;
+pub fn matrix(weights: TensorView, scales: TensorView, biases: TensorView, rows: usize, cols: usize, bits: u8) !cpu.Matrix {
+    if (rows == 0 or cols == 0 or cols % k.group_size != 0 or (bits != 4 and bits != 8)) return error.BadMatrixShape;
+    const packed_bits = std.math.mul(usize, cols, bits) catch return error.BadMatrixShape;
+    if (packed_bits % 32 != 0) return error.BadMatrixShape;
+    const weight_cols = packed_bits / 32;
     const groups_per_row = cols / k.group_size;
-    const weight_bytes = std.math.mul(usize, rows, cols / 2) catch return error.BadMatrixShape;
+    const weight_bytes = std.math.mul(usize, rows, packed_bits / 8) catch return error.BadMatrixShape;
     const scale_count = std.math.mul(usize, rows, groups_per_row) catch return error.BadMatrixShape;
     const scale_bytes = std.math.mul(usize, scale_count, 2) catch return error.BadMatrixShape;
     if (weights.dtype != .u32 or !shapeIs(weights, &.{ rows, weight_cols }) or weights.bytes.len != weight_bytes or
@@ -136,9 +138,9 @@ fn testMatrix(a: std.mem.Allocator, bits: u8, rows: usize, cols: usize, seed: us
     try k.quantizeRows(bits, raw, packed_weights, scales, biases, rows, cols);
     const scale_bytes = std.mem.sliceAsBytes(scales);
     const bias_bytes = std.mem.sliceAsBytes(biases);
-    const weight_view: TensorView = .{ .dtype = .u32, .shape = &.{ rows, cols / 8 }, .bytes = packed_weights };
+    const weight_view: TensorView = .{ .dtype = .u32, .shape = .{ rows, cols * bits / 32, 0, 0, 0, 0 }, .rank = 2, .bytes = packed_weights };
     const scale_view: TensorView = .{ .dtype = .bf16, .shape = .{ rows, cols / k.group_size, 0, 0, 0, 0 }, .rank = 2, .bytes = scale_bytes };
-    const bias_view: TensorView = .{ .dtype = .bf16, .shape = &.{ rows, cols / k.group_size }, .bytes = bias_bytes };
+    const bias_view: TensorView = .{ .dtype = .bf16, .shape = .{ rows, cols / k.group_size, 0, 0, 0, 0 }, .rank = 2, .bytes = bias_bytes };
     return .{ .matrix = try matrix(weight_view, scale_view, bias_view, rows, cols, bits), .packed_weights = packed_weights, .scales = scales, .biases = biases };
 }
 
