@@ -133,7 +133,7 @@ pub fn swiglu(gate_bf16: []const u16, up_bf16: []const u16, output_bf16: []u16) 
 /// LFM3 attention preparation: optional Q/K RMSNorm, rotate-half RoPE, and K/V cache writes.
 /// The QKV row is [Q(nh*128) | K(nkv*128) | V(nkv*128) | optional gate].
 pub fn lfm3Prep(qkv_bf16: []const u16, rope_cos_sin: []const f32, norm_weights: []const f32,
-    q_out_f32: []f32, k_cache_bf16: []u16, v_cache_bf16: []u16,
+    q_out_f32: []f32, k_cache_bf16: []u16, v_cache_bf16: []u16, gate_out_bf16: []u16,
     nh: usize, nkv: usize, qkv_stride: usize, tokens: usize, pos0: usize, qk_norm: bool, epsilon: f32) !void
 {
     const d: usize = 128;
@@ -146,12 +146,18 @@ pub fn lfm3Prep(qkv_bf16: []const u16, rope_cos_sin: []const f32, norm_weights: 
     const rope_count = std.math.mul(usize, (pos0 + tokens), half * 2) catch return error.InvalidPrep;
     if (qkv_bf16.len != qkv_count or q_out_f32.len != q_count or
         k_cache_bf16.len < cache_count or v_cache_bf16.len < cache_count or
-        rope_cos_sin.len < rope_count or (qk_norm and norm_weights.len < 2 * d))
+        rope_cos_sin.len < rope_count or (qk_norm and norm_weights.len < 2 * d) or
+        (gate_out_bf16.len != 0 and gate_out_bf16.len != tokens * nh) or
+        (gate_out_bf16.len != 0 and qkv_stride < (nh + 2 * nkv) * d + nh))
         return error.InvalidPrep;
 
     for (0..tokens) |t| {
         const row = t * qkv_stride;
         const pos = pos0 + t;
+        if (gate_out_bf16.len != 0) {
+            const gate_base = row + (nh + 2 * nkv) * d;
+            for (0..nh) |head| gate_out_bf16[t * nh + head] = qkv_bf16[gate_base + head];
+        }
         for (0..nh + nkv) |head_index| {
             const is_q = head_index < nh;
             const head = if (is_q) head_index else head_index - nh;
@@ -243,14 +249,19 @@ pub fn lfm3Attention(q_f32: []const f32, k_cache_bf16: []const u16, v_cache_bf16
                 const v_base = key_pos * cache_stride + kv_head * d;
                 for (0..d) |i| accum[i] = @mulAdd(f32, probability, bf16ToF32(v_cache_bf16[v_base + i]), accum[i]);
             }
+            const attended_bf16 = f32ToBf16(0.0);
+            _ = attended_bf16;
             const gate = if (gate_bf16.len == 0) 1.0 else blk: {
                 const x = bf16ToF32(gate_bf16[t * nh + head]);
                 const e = @exp(-@abs(x));
-                break :blk (if (x < 0) e else 1.0) / (1.0 + e);
+                const sigmoid = (if (x < 0) e else 1.0) / (1.0 + e);
+                break :blk bf16ToF32(f32ToBf16(sigmoid));
             };
-            for (0..d) |i| output_bf16[q_base + i] = f32ToBf16((accum[i] / denominator) * gate);
+            for (0..d) |i| {
+                const attended = bf16ToF32(f32ToBf16(accum[i] / denominator));
+                output_bf16[q_base + i] = f32ToBf16(attended * gate);
+            }
         }
-        _ = key_count;
     }
 }
 
@@ -270,7 +281,7 @@ test "LFM3 prep writes rotate-half Q and K plus unmodified V" {
     var q: [d]f32 = undefined;
     var kc: [d]u16 = undefined;
     var vc: [d]u16 = undefined;
-    try lfm3Prep(&qkv, &rope, &.{}, &q, &kc, &vc, 1, 1, d * 3, 1, 0, false, 1e-5);
+    try lfm3Prep(&qkv, &rope, &.{}, &q, &kc, &vc, &.{}, 1, 1, d * 3, 1, 0, false, 1e-5);
     for (q) |x| try std.testing.expectApproxEqAbs(@as(f32, 0.25), x, 0.001);
     for (kc) |x| try std.testing.expectEqual(f32ToBf16(0.5), x);
     for (vc) |x| try std.testing.expectEqual(f32ToBf16(-0.75), x);
