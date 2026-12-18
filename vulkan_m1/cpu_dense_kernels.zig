@@ -456,3 +456,65 @@ test "Q4 and Q8 kernels reject malformed dimensions and buffers" {
         qmatvec(4, weights[0..31], &scales, &biases, &raw, &output, 1, 64),
     );
 }
+
+
+/// Dequantize one packed embedding row from the same group-64 Q4/Q8 layout as qmatvec.
+/// The checkpoint reader supplies the row's token ID and validated tensor buffers.
+pub fn dequantRow(bits: u8, weights: []const u8, scales: []const u16, biases: []const u16, row: usize, output_bf16: []u16, rows: usize, k: usize) !void {
+    if ((bits != 4 and bits != 8) or k == 0 or k % group_size != 0 or row >= rows)
+        return error.InvalidEmbedding;
+    const elements = std.math.mul(usize, rows, k) catch return error.InvalidEmbedding;
+    const weight_bytes = if (bits == 8) elements else elements / 2;
+    const groups_per_row = k / group_size;
+    const groups = std.math.mul(usize, rows, groups_per_row) catch return error.InvalidEmbedding;
+    if (weights.len != weight_bytes or scales.len != groups or biases.len != groups or output_bf16.len != k)
+        return error.InvalidEmbedding;
+
+    const row_weight_stride = if (bits == 8) k else k / 2;
+    const row_weight_base = row * row_weight_stride;
+    const row_group_base = row * groups_per_row;
+    for (0..k) |i| {
+        const q: u8 = if (bits == 8) weights[row_weight_base + i] else blk: {
+            const packed_byte = weights[row_weight_base + i / 2];
+            break :blk if (i & 1 == 0) packed_byte & 0x0f else packed_byte >> 4;
+        };
+        const group = row_group_base + i / group_size;
+        const value = @mulAdd(f32, @as(f32, @floatFromInt(q)), bf16ToF32(scales[group]), bf16ToF32(biases[group]));
+        output_bf16[i] = f32ToBf16(value);
+    }
+}
+
+test "Q4 and Q8 embedding row dequantization matches the selected packed matrix row" {
+    const allocator = std.testing.allocator;
+    const rows: usize = 3;
+    const k: usize = 128;
+    const raw = try allocator.alloc(u16, rows * k);
+    defer allocator.free(raw);
+    for (raw, 0..) |*v, i| v.* = f32ToBf16(@as(f32, @floatFromInt(@as(i32, @intCast(i % 43)) - 21)) * 0.0625);
+
+    inline for (.{ @as(u8, 4), @as(u8, 8) }) |bits| {
+        const packed = try allocator.alloc(u8, rows * k * bits / 8);
+        defer allocator.free(packed);
+        const groups = rows * (k / group_size);
+        const scales = try allocator.alloc(u16, groups);
+        defer allocator.free(scales);
+        const biases = try allocator.alloc(u16, groups);
+        defer allocator.free(biases);
+        try quantizeRows(bits, raw, packed, scales, biases, rows, k);
+
+        var selected: [k]u16 = undefined;
+        var matrix: [rows * k]u16 = undefined;
+        for (0..rows) |row| try dequantRow(bits, packed, scales, biases, row, matrix[row * k ..][0..k], rows, k);
+        try dequantRow(bits, packed, scales, biases, 1, &selected, rows, k);
+        try std.testing.expectEqualSlices(u16, matrix[k .. 2 * k], &selected);
+    }
+}
+
+test "embedding row rejects out-of-range token IDs and malformed buffers" {
+    var weights: [32]u8 = @splat(0);
+    var scales: [1]u16 = .{f32ToBf16(1)};
+    var biases: [1]u16 = .{f32ToBf16(0)};
+    var output: [64]u16 = undefined;
+    try std.testing.expectError(error.InvalidEmbedding, dequantRow(4, &weights, &scales, &biases, 1, &output, 1, 64));
+    try std.testing.expectError(error.InvalidEmbedding, dequantRow(4, weights[0..31], &scales, &biases, 0, &output, 1, 64));
+}
