@@ -16,7 +16,7 @@ fn shapeIs(t: TensorView, expected: []const usize) bool {
     return std.mem.eql(usize, t.shape, expected);
 }
 
-/// Build an MLX affine-4 group-64 matrix view without copying packed words, scales or biases.
+/// Build an MLX affine-4 group-64 matrix view without copying packed_weights words, scales or biases.
 pub fn matrix(weights: TensorView, scales: TensorView, biases: TensorView, rows: usize, cols: usize) !cpu.Matrix {
     if (rows == 0 or cols == 0 or cols % k.group_size != 0) return error.BadMatrixShape;
     const weight_cols = cols / 8;
@@ -40,7 +40,7 @@ pub fn matrix(weights: TensorView, scales: TensorView, biases: TensorView, rows:
     };
 }
 
-/// Convert small BF16 norm/conv tensors to f32; large packed projections stay mapped and zero-copy.
+/// Convert small BF16 norm/conv tensors to f32; large packed_weights projections stay mapped and zero-copy.
 pub fn bf16Weights(a: std.mem.Allocator, tensor: TensorView, elements: usize) ![]f32 {
     const bytes = std.math.mul(usize, elements, 2) catch return error.BadWeightShape;
     if (tensor.dtype != .bf16 or tensor.bytes.len != bytes) return error.BadWeightTensor;
@@ -53,7 +53,7 @@ pub fn bf16Weights(a: std.mem.Allocator, tensor: TensorView, elements: usize) ![
     return output;
 }
 
-/// Keep independent checkpoint tensors as row segments; never concatenate their packed weights.
+/// Keep independent checkpoint tensors as row segments; never concatenate their packed_weights weights.
 pub fn projection(parts: []const cpu.Matrix) !cpu.Projection {
     if (parts.len == 0 or parts.len > 4) return error.BadProjection;
     var out: cpu.Projection = .{
@@ -91,17 +91,17 @@ fn testMatrix(a: std.mem.Allocator, rows: usize, cols: usize, seed: usize) !stru
         const sample = @as(f32, @floatFromInt(@as(i32, @intCast((i + seed) % 29)) - 14)) * 0.015625;
         value.* = k.f32ToBf16(sample);
     }
-    const packed = try a.alloc(u8, rows * cols / 2);
+    const packed_weights = try a.alloc(u8, rows * cols / 2);
     const groups = rows * (cols / k.group_size);
     const scales = try a.alloc(u16, groups);
     const biases = try a.alloc(u16, groups);
-    try k.quantizeRows(4, raw, packed, scales, biases, rows, cols);
+    try k.quantizeRows(4, raw, packed_weights, scales, biases, rows, cols);
     const scale_bytes = std.mem.sliceAsBytes(scales);
     const bias_bytes = std.mem.sliceAsBytes(biases);
-    const weight_view: TensorView = .{ .dtype = .u32, .shape = &.{ rows, cols / 8 }, .bytes = packed };
+    const weight_view: TensorView = .{ .dtype = .u32, .shape = &.{ rows, cols / 8 }, .bytes = packed_weights };
     const scale_view: TensorView = .{ .dtype = .bf16, .shape = &.{ rows, cols / k.group_size }, .bytes = scale_bytes };
     const bias_view: TensorView = .{ .dtype = .bf16, .shape = &.{ rows, cols / k.group_size }, .bytes = bias_bytes };
-    return .{ try matrix(weight_view, scale_view, bias_view, rows, cols), packed, scales, biases };
+    return .{ try matrix(weight_view, scale_view, bias_view, rows, cols), packed_weights, scales, biases };
 }
 
 test "MLX affine-4 tensor adapter keeps mapped buffers zero-copy" {
