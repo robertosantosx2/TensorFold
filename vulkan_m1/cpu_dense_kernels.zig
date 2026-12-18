@@ -394,7 +394,7 @@ test "Q4 and Q8 packed row projections match dequantized CPU reference" {
                     const packed = w[wb + i / 2];
                     break :blk if (i & 1 == 0) packed & 0x0f else packed >> 4;
                 };
-                const dequant = @mulAdd(@as(f32, @floatFromInt(q)), bf16ToF32(s[group]), bf16ToF32(b[group]));
+                const dequant = @mulAdd(f32, @as(f32, @floatFromInt(q)), bf16ToF32(s[group]), bf16ToF32(b[group]));
                 reference = @mulAdd(f32, dequant, bf16ToF32(input[i]), reference);
             }
             try expectBf16Close(out[row], reference, 0.12);
