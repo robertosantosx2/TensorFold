@@ -40,11 +40,12 @@ pub fn matrixFromCheckpoint(
     bias_name: []const u8,
     rows: usize,
     cols: usize,
+    bits: u8,
 ) !cpu.Matrix {
     const weights = try checkpoint.get(weight_name);
     const scales = try checkpoint.get(scale_name);
     const biases = try checkpoint.get(bias_name);
-    return matrix(view(weights), view(scales), view(biases), rows, cols);
+    return matrix(view(weights), view(scales), view(biases), rows, cols, bits);
 }
 
 /// Retrieve and convert a small BF16 tensor while the checkpoint mmap remains alive.
@@ -67,7 +68,7 @@ pub fn matrix(weights: TensorView, scales: TensorView, biases: TensorView, rows:
         return error.BadMatrixTensor;
     }
     return .{
-        .bits = 4,
+        .bits = bits,
         .rows = rows,
         .cols = cols,
         .weights = weights.bytes,
@@ -121,29 +122,29 @@ pub fn embeddingRow(embedding: cpu.Matrix, token_id: usize, output_bf16: []u16) 
     );
 }
 
-fn testMatrix(a: std.mem.Allocator, rows: usize, cols: usize, seed: usize) !struct { matrix: cpu.Matrix, packed_weights: []u8, scales: []u16, biases: []u16 } {
+fn testMatrix(a: std.mem.Allocator, bits: u8, rows: usize, cols: usize, seed: usize) !struct { matrix: cpu.Matrix, packed_weights: []u8, scales: []u16, biases: []u16 } {
     const raw = try a.alloc(u16, rows * cols);
     defer a.free(raw);
     for (raw, 0..) |*value, i| {
         const sample = @as(f32, @floatFromInt(@as(i32, @intCast((i + seed) % 29)) - 14)) * 0.015625;
         value.* = k.f32ToBf16(sample);
     }
-    const packed_weights = try a.alloc(u8, rows * cols / 2);
+    const packed_weights = try a.alloc(u8, rows * cols * bits / 8);
     const groups = rows * (cols / k.group_size);
     const scales = try a.alloc(u16, groups);
     const biases = try a.alloc(u16, groups);
-    try k.quantizeRows(4, raw, packed_weights, scales, biases, rows, cols);
+    try k.quantizeRows(bits, raw, packed_weights, scales, biases, rows, cols);
     const scale_bytes = std.mem.sliceAsBytes(scales);
     const bias_bytes = std.mem.sliceAsBytes(biases);
     const weight_view: TensorView = .{ .dtype = .u32, .shape = &.{ rows, cols / 8 }, .bytes = packed_weights };
     const scale_view: TensorView = .{ .dtype = .bf16, .shape = .{ rows, cols / k.group_size, 0, 0, 0, 0 }, .rank = 2, .bytes = scale_bytes };
     const bias_view: TensorView = .{ .dtype = .bf16, .shape = &.{ rows, cols / k.group_size }, .bytes = bias_bytes };
-    return .{ .matrix = try matrix(weight_view, scale_view, bias_view, rows, cols), .packed_weights = packed_weights, .scales = scales, .biases = biases };
+    return .{ .matrix = try matrix(weight_view, scale_view, bias_view, rows, cols, bits), .packed_weights = packed_weights, .scales = scales, .biases = biases };
 }
 
 test "MLX affine-4 tensor adapter keeps mapped buffers zero-copy" {
     const a = std.testing.allocator;
-    const loaded = try testMatrix(a, 3, 128, 7);
+    const loaded = try testMatrix(a, 4, 3, 128, 7);
     defer a.free(loaded.packed_weights);
     defer a.free(loaded.scales);
     defer a.free(loaded.biases);
@@ -154,7 +155,7 @@ test "MLX affine-4 tensor adapter keeps mapped buffers zero-copy" {
 
 test "embedding row adapter uses the mapped affine table and refuses invalid IDs" {
     const a = std.testing.allocator;
-    const loaded = try testMatrix(a, 3, 128, 13);
+    const loaded = try testMatrix(a, 4, 3, 128, 13);
     defer a.free(loaded.packed_weights);
     defer a.free(loaded.scales);
     defer a.free(loaded.biases);
@@ -168,11 +169,11 @@ test "embedding row adapter uses the mapped affine table and refuses invalid IDs
 
 test "segmented checkpoint tensors become a bounded projection without concatenation" {
     const a = std.testing.allocator;
-    const first = try testMatrix(a, 2, 128, 3);
+    const first = try testMatrix(a, 4, 2, 128, 3);
     defer a.free(first.packed_weights);
     defer a.free(first.scales);
     defer a.free(first.biases);
-    const second = try testMatrix(a, 3, 128, 5);
+    const second = try testMatrix(a, 4, 3, 128, 5);
     defer a.free(second.packed_weights);
     defer a.free(second.scales);
     defer a.free(second.biases);
@@ -192,4 +193,19 @@ test "BF16 small weights convert with exact shape checks" {
     defer std.testing.allocator.free(values);
     try std.testing.expectEqualSlices(f32, &.{ 1.0, -0.5, 0.25 }, values);
     try std.testing.expectError(error.BadWeightShape, bf16Weights(std.testing.allocator, tensor, 4));
+}
+
+test "Q8 affine tensor adapter retains the full byte row and dequantizes embeddings" {
+    const a = std.testing.allocator;
+    const loaded = try testMatrix(a, 8, 3, 128, 23);
+    defer a.free(loaded.packed_weights);
+    defer a.free(loaded.scales);
+    defer a.free(loaded.biases);
+    try std.testing.expectEqual(@as(u8, 8), loaded.matrix.bits);
+    try std.testing.expectEqual(@as(usize, 3 * 128), loaded.matrix.weights.len);
+    var actual: [128]u16 = undefined;
+    var expected: [128]u16 = undefined;
+    try embeddingRow(loaded.matrix, 2, &actual);
+    try k.dequantRow(8, loaded.packed_weights, loaded.scales, loaded.biases, 2, &expected, 3, 128);
+    try std.testing.expectEqualSlices(u16, &expected, &actual);
 }
