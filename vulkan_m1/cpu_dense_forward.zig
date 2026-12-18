@@ -214,7 +214,8 @@ fn projectMatrix(matrix: Matrix, input: []const u16, output: []u16) !void {
 fn project(projection: Projection, input: []const u16, output: []u16) !void {
     if (!projection.valid() or output.len != projection.rows or input.len != projection.cols) return error.InvalidProjection;
     var at: usize = 0;
-    for (projection.parts[0..projection.part_count]) |part| {
+    const count: usize = projection.part_count;
+    for (projection.parts[0..count]) |part| {
         try projectMatrix(part, input, output[at .. at + part.rows]);
         at += part.rows;
     }
