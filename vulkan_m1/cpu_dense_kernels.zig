@@ -459,7 +459,7 @@ test "Q4 and Q8 kernels reject malformed dimensions and buffers" {
 
 /// Dequantize one packed_weights embedding row from the same group-64 Q4/Q8 layout as qmatvec.
 /// The checkpoint reader supplies the row's token ID and validated tensor buffers.
-pub fn dequantRow(bits: u8, weights: []const u8, scales: []const u16, biases: []const u16, row: usize, output_bf16: []u16, rows: usize, k: usize) !void {
+pub fn dequantRow(bits: u8, weights: []const u8, scales: []align(1) const u16, biases: []align(1) const u16, row: usize, output_bf16: []u16, rows: usize, k: usize) !void {
     if ((bits != 4 and bits != 8) or k == 0 or k % group_size != 0 or row >= rows)
         return error.InvalidEmbedding;
     const elements = std.math.mul(usize, rows, k) catch return error.InvalidEmbedding;
