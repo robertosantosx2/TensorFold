@@ -9,8 +9,8 @@ pub const Matrix = struct {
     rows: usize,
     cols: usize,
     weights: []const u8,
-    scales: []const u16,
-    biases: []const u16,
+    scales: []align(1) const u16,
+    biases: []align(1) const u16,
 
     fn valid(m: Matrix) bool {
         if ((m.bits != 4 and m.bits != 8) or m.rows == 0 or m.cols == 0 or m.cols % k.group_size != 0) {
