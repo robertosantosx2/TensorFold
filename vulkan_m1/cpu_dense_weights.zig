@@ -84,7 +84,7 @@ pub fn embeddingRow(embedding: cpu.Matrix, token_id: usize, output_bf16: []u16) 
     );
 }
 
-fn testMatrix(a: std.mem.Allocator, rows: usize, cols: usize, seed: usize) !struct { cpu.Matrix, []u8, []u16, []u16 } {
+fn testMatrix(a: std.mem.Allocator, rows: usize, cols: usize, seed: usize) !struct { matrix: cpu.Matrix, packed_weights: []u8, scales: []u16, biases: []u16 } {
     const raw = try a.alloc(u16, rows * cols);
     defer a.free(raw);
     for (raw, 0..) |*value, i| {
@@ -107,45 +107,45 @@ fn testMatrix(a: std.mem.Allocator, rows: usize, cols: usize, seed: usize) !stru
 test "MLX affine-4 tensor adapter keeps mapped buffers zero-copy" {
     const a = std.testing.allocator;
     const loaded = try testMatrix(a, 3, 128, 7);
-    defer a.free(loaded.1);
-    defer a.free(loaded.2);
-    defer a.free(loaded.3);
-    try std.testing.expectEqual(@intFromPtr(loaded.1.ptr), @intFromPtr(loaded.0.weights.ptr));
-    try std.testing.expectEqual(@intFromPtr(loaded.2.ptr), @intFromPtr(loaded.0.scales.ptr));
-    try std.testing.expectEqual(@intFromPtr(loaded.3.ptr), @intFromPtr(loaded.0.biases.ptr));
+    defer a.free(loaded.packed_weights);
+    defer a.free(loaded.scales);
+    defer a.free(loaded.biases);
+    try std.testing.expectEqual(@intFromPtr(loaded.packed_weights.ptr), @intFromPtr(loaded.matrix.weights.ptr));
+    try std.testing.expectEqual(@intFromPtr(loaded.scales.ptr), @intFromPtr(loaded.matrix.scales.ptr));
+    try std.testing.expectEqual(@intFromPtr(loaded.biases.ptr), @intFromPtr(loaded.matrix.biases.ptr));
 }
 
 test "embedding row adapter uses the mapped affine table and refuses invalid IDs" {
     const a = std.testing.allocator;
     const loaded = try testMatrix(a, 3, 128, 13);
-    defer a.free(loaded.1);
-    defer a.free(loaded.2);
-    defer a.free(loaded.3);
+    defer a.free(loaded.packed_weights);
+    defer a.free(loaded.scales);
+    defer a.free(loaded.biases);
     var actual: [128]u16 = undefined;
     var expected: [128]u16 = undefined;
-    try embeddingRow(loaded.0, 1, &actual);
-    try k.dequantRow(4, loaded.1, loaded.2, loaded.3, 1, &expected, 3, 128);
+    try embeddingRow(loaded.matrix, 1, &actual);
+    try k.dequantRow(4, loaded.packed_weights, loaded.scales, loaded.biases, 1, &expected, 3, 128);
     try std.testing.expectEqualSlices(u16, &expected, &actual);
-    try std.testing.expectError(error.InvalidEmbedding, embeddingRow(loaded.0, 3, &actual));
+    try std.testing.expectError(error.InvalidEmbedding, embeddingRow(loaded.matrix, 3, &actual));
 }
 
 test "segmented checkpoint tensors become a bounded projection without concatenation" {
     const a = std.testing.allocator;
     const first = try testMatrix(a, 2, 128, 3);
-    defer a.free(first.1);
-    defer a.free(first.2);
-    defer a.free(first.3);
+    defer a.free(first.packed_weights);
+    defer a.free(first.scales);
+    defer a.free(first.biases);
     const second = try testMatrix(a, 3, 128, 5);
-    defer a.free(second.1);
-    defer a.free(second.2);
-    defer a.free(second.3);
-    const parts = [_]cpu.Matrix{ first.0, second.0 };
+    defer a.free(second.packed_weights);
+    defer a.free(second.scales);
+    defer a.free(second.biases);
+    const parts = [_]cpu.Matrix{ first.matrix, second.matrix };
     const joined = try projection(&parts);
     try std.testing.expectEqual(@as(usize, 5), joined.rows);
     try std.testing.expectEqual(@as(usize, 128), joined.cols);
     try std.testing.expectEqual(@as(u8, 2), joined.part_count);
-    try std.testing.expectEqual(@intFromPtr(first.1.ptr), @intFromPtr(joined.parts[0].weights.ptr));
-    try std.testing.expectEqual(@intFromPtr(second.1.ptr), @intFromPtr(joined.parts[1].weights.ptr));
+    try std.testing.expectEqual(@intFromPtr(first.packed_weights.ptr), @intFromPtr(joined.parts[0].weights.ptr));
+    try std.testing.expectEqual(@intFromPtr(second.packed_weights.ptr), @intFromPtr(joined.parts[1].weights.ptr));
 }
 
 test "BF16 small weights convert with exact shape checks" {
