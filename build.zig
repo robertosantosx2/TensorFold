@@ -118,12 +118,17 @@ pub fn build(b: *std.Build) void {
     const raphael_cpu_forward_tests = b.step("test-raphael-cpu-forward", "Synthetic incremental LFM3 CPU forward and state tests");
     raphael_cpu_forward_tests.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = raphael_cpu_forward })).step);
     test_step.dependOn(raphael_cpu_forward_tests);
+    const raphael_safetensors = b.createModule(.{
+        .root_source_file = b.path("engines/vulkan_tf/src/safetensors.zig"),
+        .target = b.graph.host,
+    });
     const raphael_cpu_weights = b.createModule(.{
         .root_source_file = b.path("vulkan_m1/cpu_dense_weights.zig"),
         .target = b.graph.host,
         .imports = &.{
             .{ .name = "cpu_forward", .module = raphael_cpu_forward },
             .{ .name = "cpu_kernels", .module = raphael_cpu_kernels },
+            .{ .name = "safetensors", .module = raphael_safetensors },
         },
     });
     const raphael_cpu_weights_tests = b.step("test-raphael-cpu-weights", "Zero-copy LFM3 checkpoint tensor views and embedding rows");
