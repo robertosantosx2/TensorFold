@@ -112,6 +112,14 @@ pub fn build(b: *std.Build) void {
     const raphael_cpu_kernel_tests = b.step("test-raphael-cpu-dense-kernels", "Raphael portable Q4/Q8 dense CPU kernel parity");
     raphael_cpu_kernel_tests.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = raphael_cpu_kernels })).step);
     test_step.dependOn(raphael_cpu_kernel_tests);
+    const raphael_cpu_forward = b.createModule(.{
+        .root_source_file = b.path("vulkan_m1/cpu_dense_forward.zig"),
+        .target = b.graph.host,
+        .imports = &.{.{ .name = "cpu_kernels", .module = raphael_cpu_kernels }},
+    });
+    const raphael_cpu_forward_tests = b.step("test-raphael-cpu-forward", "Synthetic incremental LFM3 CPU forward and state tests");
+    raphael_cpu_forward_tests.dependOn(&b.addRunArtifact(b.addTest(.{ .root_module = raphael_cpu_forward })).step);
+    test_step.dependOn(raphael_cpu_forward_tests);
     const uocr_prompt = b.createModule(.{
         .root_source_file = b.path("zig/src/families/uocr/prompt_plan.zig"),
         .target = target,
