@@ -79,5 +79,5 @@ jobs:
           use-cache: false
       - name: Zig format and Windows portable paths
         run: |
-          zig fmt --check build.zig zig
+          zig fmt --check build.zig zig vulkan_m1/cpu_dense_kernels.zig
           zig test zig/tests/portable_names.zig
