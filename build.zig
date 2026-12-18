@@ -206,6 +206,10 @@ pub fn build(b: *std.Build) void {
     @import("zig/build/flashnext_budget.zig").steps(b, test_step);
     @import("zig/build/flashnext_batch_host.zig").tests(b, test_step);
     @import("zig/build/lfm3_host.zig").steps(b, test_step);
+    const raphael_memory = b.createModule(.{ .root_source_file = b.path("vulkan_m1/cpu_memory_budget.zig"), .target = b.graph.host });
+    const raphael_memory_test = b.addRunArtifact(b.addTest(.{ .root_module = raphael_memory }));
+    b.step("test-raphael-memory-budget", "Conservative LFM3 CPU memory admission arithmetic").dependOn(&raphael_memory_test.step);
+    test_step.dependOn(&raphael_memory_test.step);
     @import("zig/build/molmo3_host.zig").steps(b, test_step);
     @import("zig/build/qwen3_asr_host.zig").steps(b, test_step);
     @import("zig/build/parakeet_tdt_host.zig").steps(b, test_step);
