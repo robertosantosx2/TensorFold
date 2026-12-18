@@ -199,28 +199,10 @@ fn project(matrix: Matrix, input: []const u16, output: []u16) !void {
 }
 
 fn addResidual(residual: []f32, update: []const u16, norm: ?[]const f32, epsilon: f32) !void {
-    if (residual.len != update.len) {
-        return error.InvalidResidual;
-    }
-
     if (norm) |weights| {
-        if (weights.len != residual.len or residual.len == 0) {
-            return error.InvalidResidual;
-        }
-        var sum_sq: f32 = 0;
-        for (update) |bits| {
-            const value = k.bf16ToF32(bits);
-            sum_sq = @mulAdd(f32, value, value, sum_sq);
-        }
-        const inv = 1.0 / @sqrt(sum_sq / @as(f32, @floatFromInt(update.len)) + epsilon);
-        for (residual, update, weights) |*r, bits, weight| {
-            const normalized = k.bf16ToF32(k.f32ToBf16(k.bf16ToF32(bits) * inv));
-            r.* += k.bf16ToF32(k.f32ToBf16(weight * normalized));
-        }
+        try k.residualAddNorm(residual, update, weights, epsilon);
     } else {
-        for (residual, update) |*r, bits| {
-            r.* += k.bf16ToF32(bits);
-        }
+        try k.residualAdd(residual, update);
     }
 }
 
