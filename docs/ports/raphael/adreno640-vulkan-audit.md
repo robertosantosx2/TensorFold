@@ -50,6 +50,13 @@ This is a static repository finding, not a device measurement.
 - GPU self-check fails closed: invalid output is never presented as a successful answer.
 - No bootloader, firmware, kernel, partition, or phone-system changes.
 
+## Related upstream work to evaluate (not yet integrated)
+
+- [ThinkOffApp/TensorFold PR #4](https://github.com/ThinkOffApp/TensorFold/pull/4) splits Vulkan expert-cache and LM-head storage-buffer bindings for devices with a 128 MB `maxStorageBufferRange`. It was based on `android-0.4.2` (`f7e9b266e`), not this app's Android 0.6 pin. Its Adreno 750 / Galaxy S24 Ultra evidence is not Adreno 640 evidence. Port only after a source-level compatibility review and tests against the 0.6 code.
+- [ThinkOffApp/TensorFold PR #3](https://github.com/ThinkOffApp/TensorFold/pull/3) tunes Qwen4 expert-cache budgeting for 8 GB phones. It is not a GPU feature fix and does not establish a safe 6 GB profile.
+- [Android app PR #1](https://github.com/ThinkOffApp/tensorfold-android/pull/1) adds an 8 GB Fast Mode default and cache setting; it is now closed. Confirm its final disposition and current app code before relying on it.
+- [Android app PR #8](https://github.com/ThinkOffApp/tensorfold-android/pull/8) is still open as a draft and addresses Connect function calls/tool results. Do not duplicate its work; inspect its current diff before planning Connect changes.
+
 ## Scope boundary
 
 This is the Android port. Do not mix in the separate Raphael Linux kernel project.
