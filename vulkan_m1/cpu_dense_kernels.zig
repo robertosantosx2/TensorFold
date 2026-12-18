@@ -456,3 +456,61 @@ test "Q4 and Q8 kernels reject malformed dimensions and buffers" {
         qmatvec(4, weights[0..31], &scales, &biases, &raw, &output, 1, 64),
     );
 }
+
+
+/// Add a BF16 operator result into the f32 residual stream, matching dn_resid.comp mode 0.
+pub fn residualAdd(residual_f32: []f32, update_bf16: []const u16) !void {
+    if (residual_f32.len != update_bf16.len) return error.InvalidResidual;
+    for (residual_f32, update_bf16) |*r, y| r.* += bf16ToF32(y);
+}
+
+/// Add an RMS-normalized BF16 operator result into the f32 residual stream,
+/// matching dn_resid.comp mode 1 (LFM3 sandwich norm).
+pub fn residualAddNorm(residual_f32: []f32, update_bf16: []const u16, weight_f32: []const f32, epsilon: f32) !void {
+    if (residual_f32.len == 0 or residual_f32.len != update_bf16.len or residual_f32.len != weight_f32.len)
+        return error.InvalidResidual;
+    var sum_sq: f32 = 0;
+    for (update_bf16) |bits| {
+        const value = bf16ToF32(bits);
+        sum_sq = @mulAdd(f32, value, value, sum_sq);
+    }
+    const inv = 1.0 / @sqrt(sum_sq / @as(f32, @floatFromInt(update_bf16.len)) + epsilon);
+    for (residual_f32, update_bf16, weight_f32) |*r, y, w| {
+        const normalized = bf16ToF32(f32ToBf16(bf16ToF32(y) * inv));
+        r.* += bf16ToF32(f32ToBf16(w * normalized));
+    }
+}
+
+test "residual add preserves BF16 update rounding" {
+    var residual = [_]f32{ 1.0, -2.0, 0.25 };
+    const update = [_]u16{ f32ToBf16(0.5), f32ToBf16(-0.25), f32ToBf16(2.0) };
+    try residualAdd(&residual, &update);
+    try std.testing.expectEqualSlices(f32, &.{ 1.5, -2.25, 2.25 }, &residual);
+}
+
+test "sandwich residual add matches the two BF16 rounding boundaries" {
+    var residual = [_]f32{ 1.0, -2.0, 0.25, 3.0 };
+    const update = [_]u16{ f32ToBf16(1), f32ToBf16(-2), f32ToBf16(3), f32ToBf16(-4) };
+    const weights = [_]f32{ 1, 0.5, 2, 1 };
+    try residualAddNorm(&residual, &update, &weights, 1e-5);
+    var sum_sq: f32 = 0;
+    for (update) |bits| {
+        const value = bf16ToF32(bits);
+        sum_sq = @mulAdd(f32, value, value, sum_sq);
+    }
+    const inv = 1.0 / @sqrt(sum_sq / 4.0 + 1e-5);
+    var expected = [_]f32{ 1.0, -2.0, 0.25, 3.0 };
+    for (expected, update, weights) |*r, y, w| {
+        const normalized = bf16ToF32(f32ToBf16(bf16ToF32(y) * inv));
+        r.* += bf16ToF32(f32ToBf16(w * normalized));
+    }
+    try std.testing.expectEqualSlices(f32, &expected, &residual);
+}
+
+test "residual operations reject mismatched or empty rows" {
+    var residual = [_]f32{ 1, 2 };
+    const update = [_]u16{f32ToBf16(1)};
+    try std.testing.expectError(error.InvalidResidual, residualAdd(&residual, &update));
+    try std.testing.expectError(error.InvalidResidual, residualAddNorm(&residual, &update, &.{ 1, 1 }, 1e-5));
+    try std.testing.expectError(error.InvalidResidual, residualAddNorm(&.{}, &.{}, &.{}, 1e-5));
+}
