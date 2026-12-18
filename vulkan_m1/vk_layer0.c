@@ -58,6 +58,7 @@ typedef struct {
     uint32_t buf_count;
     VkDescriptorSet sets[MAX_SETS];
     uint32_t set_count;
+    uint32_t max_storage_buffer_range;
 } VkCtx;
 
 static void drop_buf(VkCtx *c, VkBuf *b) {
@@ -128,6 +129,36 @@ void *tf_vk_l0_open(const TfVkSpv *pipes, uint32_t pipe_count) {
     VkPhysicalDeviceFeatures2 f2 = { .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, .pNext = &f11 };
     vkGetPhysicalDeviceFeatures2(c->phys, &f2);
     vkGetPhysicalDeviceMemoryProperties(c->phys, &c->mem_props);
+
+    /* Dense BF16 kernels use uint16_t storage-buffer elements. Vulkan 1.2
+       alone does not imply storageBuffer16BitAccess. */
+    if (props2.properties.apiVersion < VK_API_VERSION_1_2) {
+        fprintf(stderr, "VK_CAPS_REJECT reason=api_version_required required=1.2 actual=%u.%u.%u\n",
+                VK_VERSION_MAJOR(props2.properties.apiVersion),
+                VK_VERSION_MINOR(props2.properties.apiVersion),
+                VK_VERSION_PATCH(props2.properties.apiVersion));
+        goto fail;
+    }
+    if (!f11.storageBuffer16BitAccess) {
+        fprintf(stderr, "VK_CAPS_REJECT reason=storageBuffer16BitAccess_required\n");
+        goto fail;
+    }
+    uint32_t max_bindings = 0;
+    for (uint32_t i = 0; i < pipe_count; ++i)
+        if (pipes[i].binding_count > max_bindings) max_bindings = pipes[i].binding_count;
+    if (props2.properties.limits.maxPerStageDescriptorStorageBuffers < max_bindings ||
+        props2.properties.limits.maxDescriptorSetStorageBuffers < max_bindings) {
+        fprintf(stderr, "VK_CAPS_REJECT reason=storage_buffer_descriptor_limit required=%u per_stage=%u set=%u\n",
+                max_bindings,
+                props2.properties.limits.maxPerStageDescriptorStorageBuffers,
+                props2.properties.limits.maxDescriptorSetStorageBuffers);
+        goto fail;
+    }
+    c->max_storage_buffer_range = props2.properties.limits.maxStorageBufferRange;
+    if (c->max_storage_buffer_range == 0) {
+        fprintf(stderr, "VK_CAPS_REJECT reason=maxStorageBufferRange_zero\n");
+        goto fail;
+    }
 
     c->ts_period = props2.properties.limits.timestampPeriod;
     fprintf(stderr, "VK_CAPS device=\"%s\" api=%u.%u.%u subgroup=%u sg_ops=0x%x "
@@ -388,7 +419,15 @@ int32_t tf_vk_l0_make_set_ranged(void *opaque, uint32_t pipe_id, const int32_t *
         int32_t bid = buf_ids[i];
         if (bid < 0 || (uint32_t)bid >= c->buf_count) return -1;
         uint64_t off = offsets ? offsets[i] : 0;
-        uint64_t rng = (ranges && ranges[i] > 0) ? ranges[i] : (c->bufs[bid].size - off);
+        if (off > c->bufs[bid].size) return -1;
+        uint64_t remaining = c->bufs[bid].size - off;
+        uint64_t rng = (ranges && ranges[i] > 0) ? ranges[i] : remaining;
+        if (rng > remaining || rng > c->max_storage_buffer_range) {
+            fprintf(stderr, "VK_L0_ERR reason=descriptor_range_invalid offset=%llu range=%llu buffer=%llu max=%u\n",
+                    (unsigned long long)off, (unsigned long long)rng,
+                    (unsigned long long)c->bufs[bid].size, c->max_storage_buffer_range);
+            return -1;
+        }
         infos[i] = (VkDescriptorBufferInfo){ c->bufs[bid].buffer, off, rng };
         writes[i] = (VkWriteDescriptorSet){
             .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
