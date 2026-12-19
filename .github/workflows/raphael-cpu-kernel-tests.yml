@@ -1,10 +1,16 @@
-name: Raphael CPU kernel tests
+name: Raphael CPU model tests
 
 on:
   pull_request:
     branches: [android-0.6]
     paths:
       - "vulkan_m1/cpu_dense_kernels.zig"
+      - "vulkan_m1/cpu_dense_forward.zig"
+      - "vulkan_m1/cpu_dense_weights.zig"
+      - "vulkan_m1/cpu_memory_budget.zig"
+      - "vulkan_m1/cpu_dense_model.zig"
+      - "engines/vulkan_tf/src/safetensors.zig"
+      - "zig/src/families/lfm3/config.zig"
       - "build.zig"
   workflow_dispatch:
 
@@ -12,13 +18,13 @@ permissions:
   contents: read
 
 concurrency:
-  group: raphael-cpu-kernels-${{ github.event.pull_request.number || github.ref }}
+  group: raphael-cpu-model-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 jobs:
-  cpu-dense-kernels:
+  cpu-model:
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -27,6 +33,22 @@ jobs:
         with:
           version: 0.17.0
       - name: Check formatting
-        run: zig fmt --check vulkan_m1/cpu_dense_kernels.zig build.zig
-      - name: Run Raphael CPU dense reference tests
-        run: zig test vulkan_m1/cpu_dense_kernels.zig -O ReleaseFast
+        run: |
+          zig fmt --check \
+            vulkan_m1/cpu_dense_kernels.zig \
+            vulkan_m1/cpu_dense_forward.zig \
+            vulkan_m1/cpu_dense_weights.zig \
+            vulkan_m1/cpu_memory_budget.zig \
+            vulkan_m1/cpu_dense_model.zig \
+            build.zig
+      - name: Test Raphael CPU kernels and incremental forward
+        run: |
+          zig test vulkan_m1/cpu_dense_kernels.zig -O ReleaseFast
+          zig test --dep cpu_kernels -Mroot=vulkan_m1/cpu_dense_forward.zig -Mcpu_kernels=vulkan_m1/cpu_dense_kernels.zig -O ReleaseFast
+      - name: Test mapped Safetensors adapters and memory admission
+        run: |
+          zig test --dep cpu_forward --dep cpu_kernels --dep safetensors -Mroot=vulkan_m1/cpu_dense_weights.zig --dep cpu_kernels -Mcpu_forward=vulkan_m1/cpu_dense_forward.zig -Mcpu_kernels=vulkan_m1/cpu_dense_kernels.zig -Msafetensors=engines/vulkan_tf/src/safetensors.zig -O ReleaseFast
+          zig test vulkan_m1/cpu_memory_budget.zig -O ReleaseFast
+      - name: Test LFM3 model assembly and admission
+        run: |
+          zig test --dep cpu_forward --dep cpu_dense_weights --dep cpu_memory_budget --dep safetensors --dep lfm3_config -Mroot=vulkan_m1/cpu_dense_model.zig --dep cpu_kernels -Mcpu_forward=vulkan_m1/cpu_dense_forward.zig --dep cpu_forward --dep cpu_kernels --dep safetensors -Mcpu_dense_weights=vulkan_m1/cpu_dense_weights.zig -Mcpu_memory_budget=vulkan_m1/cpu_memory_budget.zig -Mcpu_kernels=vulkan_m1/cpu_dense_kernels.zig -Msafetensors=engines/vulkan_tf/src/safetensors.zig --dep rope_freq -Mlfm3_config=zig/src/families/lfm3/config.zig -Mrope_freq=zig/src/core/rope_freq.zig -O ReleaseFast
