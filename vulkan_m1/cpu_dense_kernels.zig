@@ -457,7 +457,6 @@ test "Q4 and Q8 kernels reject malformed dimensions and buffers" {
     );
 }
 
-
 /// Dequantize one packed_weights embedding row from the same group-64 Q4/Q8 layout as qmatvec.
 /// The checkpoint reader supplies the row's token ID and validated tensor buffers.
 pub fn dequantRow(bits: u8, weights: []const u8, scales: []const u16, biases: []const u16, row: usize, output_bf16: []u16, rows: usize, k: usize) !void {
