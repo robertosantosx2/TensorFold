@@ -260,3 +260,102 @@ test "Raphael LFM3 RoPE table stores interleaved cosine and sine pairs" {
     try std.testing.expectEqual(@as(f32, 0), table[1]);
     try std.testing.expect(table[lfm.head_dim] != 1 or table[lfm.head_dim + 1] != 0);
 }
+
+
+test "Raphael LFM3 model owner rejects unsupported kind, context and quantization before tensor access" {
+    const a = std.testing.allocator;
+    var checkpoint = st.Checkpoint{ .a = a };
+    defer checkpoint.close();
+
+    var vision = lfm.Config{
+        .arena = std.heap.ArenaAllocator.init(a),
+        .kind = .vision_language,
+        .context = 2048,
+        .quant = .{ .global = .{ .bits = 4, .group = 64 } },
+    };
+    defer vision.deinit();
+    try std.testing.expectError(
+        error.UnsupportedModelKind,
+        ModelOwner.init(a, &checkpoint, &vision, 128, 8 << 30, 1 << 30),
+    );
+
+    var invalid_context = lfm.Config{
+        .arena = std.heap.ArenaAllocator.init(a),
+        .kind = .text,
+        .context = 2048,
+        .quant = .{ .global = .{ .bits = 4, .group = 64 } },
+    };
+    defer invalid_context.deinit();
+    try std.testing.expectError(
+        error.InvalidContext,
+        ModelOwner.init(a, &checkpoint, &invalid_context, 0, 8 << 30, 1 << 30),
+    );
+
+    var unsupported_quant = lfm.Config{
+        .arena = std.heap.ArenaAllocator.init(a),
+        .kind = .text,
+        .context = 2048,
+        .quant = .{ .global = .{ .bits = 3, .group = 64 } },
+    };
+    defer unsupported_quant.deinit();
+    try std.testing.expectError(
+        error.UnsupportedQuantization,
+        ModelOwner.init(a, &checkpoint, &unsupported_quant, 128, 8 << 30, 1 << 30),
+    );
+}
+
+test "Raphael LFM3 model owner refuses missing and ambiguous tensor namespaces" {
+    const a = std.testing.allocator;
+    var config = lfm.Config{
+        .arena = std.heap.ArenaAllocator.init(a),
+        .kind = .text,
+        .context = 2048,
+        .quant = .{ .global = .{ .bits = 4, .group = 64 } },
+    };
+    defer config.deinit();
+
+    var missing = st.Checkpoint{ .a = a };
+    defer missing.close();
+    try std.testing.expectError(
+        error.InvalidTensorNamespace,
+        ModelOwner.init(a, &missing, &config, 128, 8 << 30, 1 << 30),
+    );
+
+    var ambiguous = st.Checkpoint{ .a = a };
+    defer ambiguous.close();
+    try ambiguous.tensors.put(a, try a.dupe(u8, "model.embed_tokens.weight"), .{
+        .bytes = &.{},
+        .dtype = .bf16,
+    });
+    try ambiguous.tensors.put(a, try a.dupe(u8, "language_model.model.embed_tokens.weight"), .{
+        .bytes = &.{},
+        .dtype = .bf16,
+    });
+    try std.testing.expectError(
+        error.InvalidTensorNamespace,
+        ModelOwner.init(a, &ambiguous, &config, 128, 8 << 30, 1 << 30),
+    );
+}
+
+test "Raphael LFM3 model owner performs memory refusal before tensor materialization" {
+    const a = std.testing.allocator;
+    var config = lfm.Config{
+        .arena = std.heap.ArenaAllocator.init(a),
+        .kind = .text,
+        .context = 2048,
+        .quant = .{ .global = .{ .bits = 4, .group = 64 } },
+    };
+    defer config.deinit();
+
+    var checkpoint = st.Checkpoint{ .a = a };
+    defer checkpoint.close();
+    try checkpoint.tensors.put(a, try a.dupe(u8, "model.embed_tokens.weight"), .{
+        .bytes = &.{},
+        .dtype = .bf16,
+    });
+
+    try std.testing.expectError(
+        error.InsufficientMemoryBudget,
+        ModelOwner.init(a, &checkpoint, &config, 128, 1, 0),
+    );
+}
