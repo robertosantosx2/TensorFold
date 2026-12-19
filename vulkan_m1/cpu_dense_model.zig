@@ -5,9 +5,7 @@ const cpu = @import("cpu_forward");
 const adapter = @import("cpu_dense_weights");
 const budget = @import("cpu_memory_budget");
 const st = @import("safetensors");
-const core_st = @import("core_safetensors");
 const lfm = @import("lfm3_config");
-const admitted = @import("lfm3_weights");
 
 const Allocator = std.mem.Allocator;
 
@@ -37,38 +35,16 @@ pub const ModelOwner = struct {
         errdefer arena.deinit();
         const a = arena.allocator();
 
-        // Reuse the canonical upstream LFM3 schema validator; the mmap parser has already
-        // validated byte ranges, dtypes and shape products in every shard.
-        var header: core_st.Header = .empty;
-        var it = checkpoint.tensors.iterator();
-        while (it.next()) |entry| {
-            const tensor = entry.value_ptr.*;
-            if (tensor.rank > core_st.max_rank) return error.UnsupportedTensorRank;
-            const dtype: core_st.DType = switch (tensor.dtype) {
-                .u32 => .u32,
-                .bf16 => .bf16,
-                .f16 => .f16,
-                .f32 => .f32,
-                .u8 => .u8,
-                .i8 => .i8,
-                .other => return error.UnsupportedTensorDType,
-            };
-            var shape: [core_st.max_rank]usize = @splat(1);
-            @memcpy(shape[0..tensor.rank], tensor.shape[0..tensor.rank]);
-            try header.put(a, entry.key_ptr.*, .{
-                .dtype = dtype,
-                .rank = @intCast(tensor.rank),
-                .shape = shape,
-                .begin = 0,
-                .end = tensor.bytes.len,
-            });
-        }
-        const manifest = try admitted.validate(a, config, &header);
-        const namespace = manifest.namespace.prefix();
+        // Detect the two checkpoint namespaces used by LFM3 text exports. The mapped
+        // Safetensors parser has already checked each tensor's byte range and shape product.
+        const bare = checkpoint.getOptional("model.embed_tokens.weight") != null;
+        const wrapped = checkpoint.getOptional("language_model.model.embed_tokens.weight") != null;
+        if (bare == wrapped) return error.InvalidTensorNamespace;
+        const namespace: []const u8 = if (bare) "model." else "language_model.model.";
 
         const converted_elements = convertedElements();
         const converted_bytes = std.math.mul(u64, converted_elements, 4) catch return error.SizeOverflow;
-        const resident = std.math.add(u64, @intCast(manifest.bytes), converted_bytes) catch return error.SizeOverflow;
+        const resident = std.math.add(u64, @intCast(checkpointBytes(checkpoint)), converted_bytes) catch return error.SizeOverflow;
         const scratch_bytes = try scratchBytes(context_tokens);
         const estimate = try budget.estimate(.{
             .resident_weights_bytes = resident,
@@ -197,6 +173,14 @@ pub const ModelOwner = struct {
         self.* = undefined;
     }
 };
+
+
+fn checkpointBytes(checkpoint: *const st.Checkpoint) usize {
+    var total: usize = 0;
+    var it = checkpoint.tensors.valueIterator();
+    while (it.next()) |tensor| total += tensor.bytes.len;
+    return total;
+}
 
 fn join(a: Allocator, prefix: []const u8, suffix: []const u8) ![]const u8 {
     return std.mem.concat(a, u8, &.{ prefix, suffix });
