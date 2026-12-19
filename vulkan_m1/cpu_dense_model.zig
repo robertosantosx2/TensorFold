@@ -302,6 +302,23 @@ test "Raphael LFM3 model owner rejects unsupported kind, context and quantizatio
         error.UnsupportedQuantization,
         ModelOwner.init(a, &checkpoint, &unsupported_quant, 128, 8 << 30, 1 << 30),
     );
+
+    var module_quant = lfm.Config{
+        .arena = std.heap.ArenaAllocator.init(a),
+        .kind = .text,
+        .context = 2048,
+        .quant = .{ .global = .{ .bits = 4, .group = 64 } },
+    };
+    defer module_quant.deinit();
+    try module_quant.quant.modules.put(
+        module_quant.arena.allocator(),
+        "layers.0.feed_forward.w1",
+        .{ .bits = 8, .group = 64 },
+    );
+    try std.testing.expectError(
+        error.UnsupportedQuantization,
+        ModelOwner.init(a, &checkpoint, &module_quant, 128, 8 << 30, 1 << 30),
+    );
 }
 
 test "Raphael LFM3 model owner refuses missing and ambiguous tensor namespaces" {
