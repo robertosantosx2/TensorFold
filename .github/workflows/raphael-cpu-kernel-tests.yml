@@ -47,8 +47,8 @@ jobs:
           zig test --dep cpu_kernels -Mroot=vulkan_m1/cpu_dense_forward.zig -Mcpu_kernels=vulkan_m1/cpu_dense_kernels.zig -O ReleaseFast
       - name: Test mapped Safetensors adapters and memory admission
         run: |
-          zig test --dep cpu_forward --dep cpu_kernels --dep safetensors -Mroot=vulkan_m1/cpu_dense_weights.zig --dep cpu_kernels -Mcpu_forward=vulkan_m1/cpu_dense_forward.zig -Mcpu_kernels=vulkan_m1/cpu_dense_kernels.zig -Msafetensors=engines/vulkan_tf/src/safetensors.zig -O ReleaseFast
+          zig test --dep cpu_forward --dep cpu_kernels --dep safetensors -Mroot=vulkan_m1/cpu_dense_weights.zig --dep cpu_kernels -Mcpu_forward=vulkan_m1/cpu_dense_forward.zig -Mcpu_kernels=vulkan_m1/cpu_dense_kernels.zig -Msafetensors=engines/vulkan_tf/src/safetensors.zig -lc -O ReleaseFast
           zig test vulkan_m1/cpu_memory_budget.zig -O ReleaseFast
       - name: Test LFM3 model assembly and admission
         run: |
-          zig test --dep cpu_forward --dep cpu_dense_weights --dep cpu_memory_budget --dep safetensors --dep lfm3_config -Mroot=vulkan_m1/cpu_dense_model.zig --dep cpu_kernels -Mcpu_forward=vulkan_m1/cpu_dense_forward.zig --dep cpu_forward --dep cpu_kernels --dep safetensors -Mcpu_dense_weights=vulkan_m1/cpu_dense_weights.zig -Mcpu_memory_budget=vulkan_m1/cpu_memory_budget.zig -Mcpu_kernels=vulkan_m1/cpu_dense_kernels.zig -Msafetensors=engines/vulkan_tf/src/safetensors.zig --dep rope_freq -Mlfm3_config=zig/src/families/lfm3/config.zig -Mrope_freq=zig/src/core/rope_freq.zig -O ReleaseFast
+          zig test --dep cpu_forward --dep cpu_dense_weights --dep cpu_memory_budget --dep safetensors --dep lfm3_config -Mroot=vulkan_m1/cpu_dense_model.zig --dep cpu_kernels -Mcpu_forward=vulkan_m1/cpu_dense_forward.zig --dep cpu_forward --dep cpu_kernels --dep safetensors -Mcpu_dense_weights=vulkan_m1/cpu_dense_weights.zig -Mcpu_memory_budget=vulkan_m1/cpu_memory_budget.zig -Mcpu_kernels=vulkan_m1/cpu_dense_kernels.zig -Msafetensors=engines/vulkan_tf/src/safetensors.zig --dep rope_freq -Mlfm3_config=zig/src/families/lfm3/config.zig -Mrope_freq=zig/src/core/rope_freq.zig -lc -O ReleaseFast
