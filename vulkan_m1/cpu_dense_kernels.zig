@@ -59,7 +59,7 @@ pub fn quantizeRows(bits: u8, raw_bf16: []const u16, weights: []u8, scales: []u1
     }
 }
 
-/// One output row of the dense engine's packed Q4/Q8 projection.
+/// One output row of the dense engine's packed_weights Q4/Q8 projection.
 /// Inputs and outputs are BF16, matching the current Vulkan projection boundary.
 pub fn qmatvec(bits: u8, weights: []const u8, scales: []const u16, biases: []const u16, input_bf16: []const u16, output_bf16: []u16, n: usize, k: usize) !void {
     if ((bits != 4 and bits != 8) or k == 0 or k % group_size != 0) return error.InvalidMatrix;
@@ -353,7 +353,7 @@ fn expectBf16Close(actual: u16, expected: f32, tolerance: f32) !void {
     try std.testing.expectApproxEqAbs(expected, bf16ToF32(actual), tolerance);
 }
 
-test "Q4 and Q8 packed row projections match dequantized CPU reference" {
+test "Q4 and Q8 packed_weights row projections match dequantized CPU reference" {
     const allocator = std.testing.allocator;
     const n: usize = 3;
     const k: usize = 128;
@@ -458,7 +458,7 @@ test "Q4 and Q8 kernels reject malformed dimensions and buffers" {
 }
 
 
-/// Dequantize one packed embedding row from the same group-64 Q4/Q8 layout as qmatvec.
+/// Dequantize one packed_weights embedding row from the same group-64 Q4/Q8 layout as qmatvec.
 /// The checkpoint reader supplies the row's token ID and validated tensor buffers.
 pub fn dequantRow(bits: u8, weights: []const u8, scales: []const u16, biases: []const u16, row: usize, output_bf16: []u16, rows: usize, k: usize) !void {
     if ((bits != 4 and bits != 8) or k == 0 or k % group_size != 0 or row >= rows)
@@ -484,7 +484,7 @@ pub fn dequantRow(bits: u8, weights: []const u8, scales: []const u16, biases: []
     }
 }
 
-test "Q4 and Q8 embedding row dequantization matches the selected packed matrix row" {
+test "Q4 and Q8 embedding row dequantization matches the selected packed_weights matrix row" {
     const allocator = std.testing.allocator;
     const rows: usize = 3;
     const k: usize = 128;
@@ -493,19 +493,19 @@ test "Q4 and Q8 embedding row dequantization matches the selected packed matrix 
     for (raw, 0..) |*v, i| v.* = f32ToBf16(@as(f32, @floatFromInt(@as(i32, @intCast(i % 43)) - 21)) * 0.0625);
 
     inline for (.{ @as(u8, 4), @as(u8, 8) }) |bits| {
-        const packed = try allocator.alloc(u8, rows * k * bits / 8);
-        defer allocator.free(packed);
+        const packed_weights = try allocator.alloc(u8, rows * k * bits / 8);
+        defer allocator.free(packed_weights);
         const groups = rows * (k / group_size);
         const scales = try allocator.alloc(u16, groups);
         defer allocator.free(scales);
         const biases = try allocator.alloc(u16, groups);
         defer allocator.free(biases);
-        try quantizeRows(bits, raw, packed, scales, biases, rows, k);
+        try quantizeRows(bits, raw, packed_weights, scales, biases, rows, k);
 
         var selected: [k]u16 = undefined;
         var matrix: [rows * k]u16 = undefined;
-        for (0..rows) |row| try dequantRow(bits, packed, scales, biases, row, matrix[row * k ..][0..k], rows, k);
-        try dequantRow(bits, packed, scales, biases, 1, &selected, rows, k);
+        for (0..rows) |row| try dequantRow(bits, packed_weights, scales, biases, row, matrix[row * k ..][0..k], rows, k);
+        try dequantRow(bits, packed_weights, scales, biases, 1, &selected, rows, k);
         try std.testing.expectEqualSlices(u16, matrix[k .. 2 * k], &selected);
     }
 }
@@ -517,4 +517,76 @@ test "embedding row rejects out-of-range token IDs and malformed buffers" {
     var output: [64]u16 = undefined;
     try std.testing.expectError(error.InvalidEmbedding, dequantRow(4, &weights, &scales, &biases, 1, &output, 1, 64));
     try std.testing.expectError(error.InvalidEmbedding, dequantRow(4, weights[0..31], &scales, &biases, 0, &output, 1, 64));
+}
+
+/// Add a BF16 operator result into the f32 residual stream, matching dn_resid.comp mode 0.
+pub fn residualAdd(residual_f32: []f32, update_bf16: []const u16) !void {
+    if (residual_f32.len != update_bf16.len) {
+        return error.InvalidResidual;
+    }
+    for (residual_f32, update_bf16) |*residual, value| {
+        residual.* += bf16ToF32(value);
+    }
+}
+
+/// Add an RMS-normalized BF16 operator result into the f32 residual stream,
+/// matching dn_resid.comp mode 1 (LFM3 sandwich norm).
+pub fn residualAddNorm(residual_f32: []f32, update_bf16: []const u16, weight_f32: []const f32, epsilon: f32) !void {
+    if (residual_f32.len == 0 or residual_f32.len != update_bf16.len or residual_f32.len != weight_f32.len) {
+        return error.InvalidResidual;
+    }
+    var sum_sq: f32 = 0;
+    for (update_bf16) |bits| {
+        const value = bf16ToF32(bits);
+        sum_sq = @mulAdd(f32, value, value, sum_sq);
+    }
+    const inv = 1.0 / @sqrt(sum_sq / @as(f32, @floatFromInt(update_bf16.len)) + epsilon);
+    for (residual_f32, update_bf16, weight_f32) |*residual, bits, weight| {
+        const normalized = bf16ToF32(f32ToBf16(bf16ToF32(bits) * inv));
+        residual.* += bf16ToF32(f32ToBf16(weight * normalized));
+    }
+}
+
+test "residual add preserves BF16 update rounding" {
+    var residual = [_]f32{ 1.0, -2.0, 0.25 };
+    const update = [_]u16{
+        f32ToBf16(0.5),
+        f32ToBf16(-0.25),
+        f32ToBf16(2.0),
+    };
+    try residualAdd(&residual, &update);
+    try std.testing.expectEqualSlices(f32, &.{ 1.5, -2.25, 2.25 }, &residual);
+}
+
+test "sandwich residual add matches the two BF16 rounding boundaries" {
+    var residual = [_]f32{ 1.0, -2.0, 0.25, 3.0 };
+    const update = [_]u16{
+        f32ToBf16(1),
+        f32ToBf16(-2),
+        f32ToBf16(3),
+        f32ToBf16(-4),
+    };
+    const weights = [_]f32{ 1, 0.5, 2, 1 };
+    try residualAddNorm(&residual, &update, &weights, 1e-5);
+
+    var sum_sq: f32 = 0;
+    for (update) |bits| {
+        const value = bf16ToF32(bits);
+        sum_sq = @mulAdd(f32, value, value, sum_sq);
+    }
+    const inv = 1.0 / @sqrt(sum_sq / 4.0 + 1e-5);
+    var expected = [_]f32{ 1.0, -2.0, 0.25, 3.0 };
+    for (update, weights, 0..) |bits, weight, i| {
+        const normalized = bf16ToF32(f32ToBf16(bf16ToF32(bits) * inv));
+        expected[i] += bf16ToF32(f32ToBf16(weight * normalized));
+    }
+    try std.testing.expectEqualSlices(f32, &expected, &residual);
+}
+
+test "residual operations reject mismatched or empty rows" {
+    var residual = [_]f32{ 1, 2 };
+    const update = [_]u16{f32ToBf16(1)};
+    try std.testing.expectError(error.InvalidResidual, residualAdd(&residual, &update));
+    try std.testing.expectError(error.InvalidResidual, residualAddNorm(&residual, &update, &.{ 1, 1 }, 1e-5));
+    try std.testing.expectError(error.InvalidResidual, residualAddNorm(&.{}, &.{}, &.{}, 1e-5));
 }
