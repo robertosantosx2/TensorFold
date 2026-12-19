@@ -134,3 +134,49 @@ test "invalid context and arithmetic overflow fail closed" {
         .system_reserve_bytes = 1,
     }));
 }
+
+test "official LFM3 Q4 and Q8 weight envelopes at 2K and 16K context" {
+    // Official LFM3-1.7B text schema, MLX affine group-64: projection payloads plus
+    // BF16 norms and convolution kernels. These are schema byte counts, not RSS.
+    const q4_weights: u64 = 973_008_384;
+    const q8_weights: u64 = 1_837_215_232;
+    const mib: u64 = 1 << 20;
+    const gib: u64 = 1 << 30;
+
+    const q4_2k = try estimate(.{
+        .resident_weights_bytes = q4_weights,
+        .context_tokens = 2048,
+        .available_bytes = 4 * gib,
+        .system_reserve_bytes = gib,
+        .scratch_bytes = 64 * mib,
+    });
+    const q8_2k = try estimate(.{
+        .resident_weights_bytes = q8_weights,
+        .context_tokens = 2048,
+        .available_bytes = 4 * gib,
+        .system_reserve_bytes = gib,
+        .scratch_bytes = 64 * mib,
+    });
+    const q4_16k = try estimate(.{
+        .resident_weights_bytes = q4_weights,
+        .context_tokens = 16384,
+        .available_bytes = 3 * gib,
+        .system_reserve_bytes = gib,
+        .scratch_bytes = 64 * mib,
+    });
+    const q8_16k = try estimate(.{
+        .resident_weights_bytes = q8_weights,
+        .context_tokens = 16384,
+        .available_bytes = 3 * gib,
+        .system_reserve_bytes = gib,
+        .scratch_bytes = 64 * mib,
+    });
+
+    try std.testing.expect(q4_2k.fits);
+    try std.testing.expect(q8_2k.fits);
+    try std.testing.expect(q4_16k.fits);
+    try std.testing.expect(!q8_16k.fits);
+    try std.testing.expect(q8_16k.required_bytes > q8_16k.available_bytes);
+    try std.testing.expectEqual(q4_weights, q4_2k.resident_weights_bytes);
+    try std.testing.expectEqual(q8_weights, q8_2k.resident_weights_bytes);
+}
