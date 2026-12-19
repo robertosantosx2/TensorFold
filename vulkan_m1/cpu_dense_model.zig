@@ -371,6 +371,7 @@ test "Raphael LFM3 model owner performs memory refusal before tensor materializa
         .dtype = .bf16,
     });
 
+    // The empty tensor payload makes any adapter access fail; admission must refuse first.
     try std.testing.expectError(
         error.InsufficientMemoryBudget,
         ModelOwner.init(a, &checkpoint, &config, 128, 1, 0),
