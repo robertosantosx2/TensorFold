@@ -31,7 +31,6 @@ fn shapeIs(t: TensorView, expected: []const usize) bool {
     return t.rank == expected.len and std.mem.eql(usize, t.shape[0..t.rank], expected);
 }
 
-
 /// Retrieve a projection's three mapped tensors from a multi-shard Hugging Face checkpoint.
 pub fn matrixFromCheckpoint(
     checkpoint: *st.Checkpoint,
